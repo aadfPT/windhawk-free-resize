@@ -1,9 +1,12 @@
 // ==WindhawkMod==
 // @id              free-resize
 // @name            Free Window Resize
-// @description     Makes fixed-size windows freely resizable and lifts their minimum and maximum size limits
-// @version         0.2.1
-// @author          aadf
+// @description     Makes fixed-size windows freely resizable and lifts their minimum and maximum size limits.
+// @version         1.0.0
+// @author          aadfPT
+// @github          https://github.com/aadfPT
+// @homepage        https://github.com/aadfPT/windhawk-free-resize
+// @license         MIT
 // @include         *
 // @exclude         explorer.exe
 // @exclude         dwm.exe

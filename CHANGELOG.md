@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0
+- First stable release, submitted to the Windhawk mod list.
+
 ## 0.2.1
 - Refactor for clarity; atom-keyed tracking marker, safer unload, hook failures abort init.
 
