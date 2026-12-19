@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 - Fix: a program could crash after the mod was turned off if it had moved one of its resizable windows inside another window or made it message-only; unloading now finds those windows too.
 - Fix: the minimum size floor no longer raises the minimum of windows that allow smaller sizes; it only lowers larger minimums.
 - Fix: unloading also blocks new tracking when Windhawk skips the before-unload step.
