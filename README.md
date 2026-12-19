@@ -1,10 +1,10 @@
 # Free Window Resize
 
-A [Windhawk](https://windhawk.net) mod that makes fixed-size windows freely resizable and lifts the minimum/maximum size a program imposes. Default target: Stremio (`stremio-shell-ng.exe`, `stremio.exe`).
+A [Windhawk](https://windhawk.net) mod that makes fixed-size windows freely resizable and lifts the minimum/maximum size a program imposes. Works on every program by default; leave programs out with the **Excluded programs** setting.
 
 ## Install
 1. In Windhawk choose **Create a new mod**, replace the template with the contents of `free-resize.wh.cpp`, then **Compile Mod** and **Enable**.
-2. Other programs: Mod page > **Advanced** > **Custom process inclusion list**, one `.exe` per line.
+2. To leave a program out: mod Settings > **Excluded programs**, one `.exe` per entry.
 
 ## Check without installing
 ```powershell

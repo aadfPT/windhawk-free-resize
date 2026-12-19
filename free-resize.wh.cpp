@@ -2,10 +2,19 @@
 // @id              free-resize
 // @name            Free Window Resize
 // @description     Makes fixed-size windows freely resizable and lifts their minimum and maximum size limits
-// @version         0.1.0
+// @version         0.2.0
 // @author          aadf
-// @include         stremio-shell-ng.exe
-// @include         stremio.exe
+// @include         *
+// @exclude         explorer.exe
+// @exclude         dwm.exe
+// @exclude         csrss.exe
+// @exclude         winlogon.exe
+// @exclude         LogonUI.exe
+// @exclude         TextInputHost.exe
+// @exclude         ShellExperienceHost.exe
+// @exclude         StartMenuExperienceHost.exe
+// @exclude         SearchHost.exe
+// @exclude         windhawk.exe
 // @compilerOptions -lcomctl32 -luser32
 // ==/WindhawkMod==
 
@@ -15,11 +24,12 @@
 
 Lets you drag the edges of windows that normally cannot be resized, and removes the
 minimum and maximum size an application imposes on its own windows. Made for Stremio,
-works for any program.
+works for every program by default.
 
-## Use it with other programs
-Open the mod in Windhawk, go to the **Advanced** tab, and add the program's `.exe` name
-to **Custom process inclusion list**, one per line. Saving applies it immediately.
+## Leave a program out
+Open the mod's **Settings** and add the program's `.exe` name (for example `game.exe`)
+to **Excluded programs**. Saving applies it immediately. Core Windows shell processes
+are already excluded.
 
 ## What it does
 - Adds the sizing border to top-level windows that lack it.
@@ -45,6 +55,9 @@ Windows) may still refuse some sizes.
 - includeBorderless: true
   $name: Include borderless windows
   $description: Also make large windows without a title bar resizable.
+- excludedProcesses: [""]
+  $name: Excluded programs
+  $description: Executable names the mod must leave alone, such as game.exe.
 */
 // ==/WindhawkModSettings==
 
@@ -165,7 +178,28 @@ BOOL CALLBACK ReleaseTrackedWindow(HWND hWnd, LPARAM) {
     return TRUE;
 }
 
+bool IsCurrentProcessExcluded() {
+    wchar_t path[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, path, MAX_PATH)) {
+        return false;
+    }
+    const wchar_t* name = wcsrchr(path, L'\\');
+    name = name ? name + 1 : path;
+    for (int i = 0;; i++) {
+        PCWSTR entry = Wh_GetStringSetting(L"excludedProcesses[%d]", i);
+        bool end = !*entry;
+        bool match = !end && _wcsicmp(entry, name) == 0;
+        Wh_FreeStringSetting(entry);
+        if (end || match) {
+            return match;
+        }
+    }
+}
+
 BOOL Wh_ModInit() {
+    if (IsCurrentProcessExcluded()) {
+        return FALSE;
+    }
     LoadSettings();
     Wh_SetFunctionHook(reinterpret_cast<void*>(CreateWindowExW),
                        reinterpret_cast<void*>(CreateWindowExW_Hook),
@@ -189,6 +223,7 @@ void Wh_ModBeforeUninit() {
     EnumWindows(ReleaseTrackedWindow, 0);
 }
 
-void Wh_ModSettingsChanged() {
-    LoadSettings();
+BOOL Wh_ModSettingsChanged(BOOL* bReload) {
+    *bReload = TRUE;
+    return TRUE;
 }
