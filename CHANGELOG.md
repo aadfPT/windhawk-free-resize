@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Fix: a program could crash after the mod was turned off if it had moved one of its resizable windows inside another window or made it message-only; unloading now finds those windows too.
+- Fix: the minimum size floor no longer raises the minimum of windows that allow smaller sizes; it only lowers larger minimums.
+- Fix: unloading also blocks new tracking when Windhawk skips the before-unload step.
+- Fix: readme notes that dialog boxes opened after the mod is turned on are not made resizable.
+- Tests run as `windhawk.exe` so an installed copy of the mod stays out of them, and cover window release and the minimum size on real hidden windows.
+
 ## 1.0.1
 - Apply to every program by default, with an Excluded programs blacklist (blank entries tolerated, core shell processes pre-excluded).
 - Keep fullscreen clean: the sizing border is no longer forced back when a program drops its title bar.

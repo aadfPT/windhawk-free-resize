@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,8 @@ void TestCandidateRules() {
     Expect(!IsResizableCandidate(WS_OVERLAPPEDWINDOW, 0, reinterpret_cast<HWND>(1), 800, 600), "owned window is not a candidate");
     Expect(!IsResizableCandidate(WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW, nullptr, 800, 600), "tool window is not a candidate");
     Expect(!IsResizableCandidate(WS_POPUP, 0, nullptr, 800, 600), "borderless popup is skipped by default");
+    Expect(!IsResizableCandidate(WS_POPUP | WS_DLGFRAME, 0, nullptr, 800, 600), "popup with only a dialog frame has no title bar");
+    Expect(!IsResizableCandidate(WS_POPUP | WS_BORDER, 0, nullptr, 800, 600), "popup with only a thin border has no title bar");
     g_settings.includeBorderless = true;
     Expect(IsResizableCandidate(WS_POPUP, 0, nullptr, 800, 600), "large borderless popup is a candidate when enabled");
     Expect(!IsResizableCandidate(WS_POPUP, 0, nullptr, 100, 80), "small borderless popup is skipped");
@@ -121,6 +124,90 @@ void TestFileNameFromPath() {
     Expect(wcscmp(FileNameFromPath(L"app.exe"), L"app.exe") == 0, "bare file name is returned unchanged");
 }
 
+POINT g_programMinimum{};
+
+LRESULT CALLBACK MinimumSettingWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_GETMINMAXINFO) {
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = g_programMinimum;
+        return 0;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+constexpr wchar_t kTestWindowClass[] = L"FreeResizeTestWindow";
+
+void RegisterTestWindowClass() {
+    WNDCLASSW windowClass{};
+    windowClass.lpfnWndProc = MinimumSettingWindowProc;
+    windowClass.hInstance = GetModuleHandleW(nullptr);
+    windowClass.lpszClassName = kTestWindowClass;
+    RegisterClassW(&windowClass);
+}
+
+HWND CreateHiddenWindow(DWORD style) {
+    return CreateWindowWithFreeResize(CreateWindowExW, 0, kTestWindowClass, L"", style, 0, 0, 400, 300,
+                                      nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
+POINT MinimumSeenThroughSubclass(HWND window, POINT programMinimum) {
+    g_programMinimum = programMinimum;
+    MINMAXINFO info{};
+    SendMessageW(window, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
+    return info.ptMinTrackSize;
+}
+
+bool HasFreeResizeSubclass(HWND window) {
+    constexpr LONG kHugeMinimum = 50000;
+    return MinimumSeenThroughSubclass(window, {kHugeMinimum, kHugeMinimum}).x != kHugeMinimum;
+}
+
+bool IsFullyReleased(HWND window) {
+    return !IsTracked(window) && !HasFreeResizeSubclass(window) &&
+           !(GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME);
+}
+
+void TestReleaseReachesEveryTrackedWindow() {
+    g_settings = Settings{};
+    HWND host = CreateHiddenWindow(WS_POPUP);
+    HWND topLevel = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    HWND reparented = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    HWND messageOnly = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    Expect(IsTracked(reparented) && HasFreeResizeSubclass(reparented) &&
+               (GetWindowLongPtrW(reparented, GWL_STYLE) & WS_THICKFRAME),
+           "created captioned window is tracked, subclassed and framed");
+    Expect(!IsTracked(host), "borderless host is not tracked");
+    SetParent(reparented, host);
+    SetParent(messageOnly, HWND_MESSAGE);
+    ReleaseTrackedWindows();
+    Expect(IsFullyReleased(topLevel), "release reaches a top-level window");
+    Expect(IsFullyReleased(reparented), "release reaches a window moved under another window");
+    Expect(IsFullyReleased(messageOnly), "release reaches a window made message-only");
+    for (HWND window : {messageOnly, reparented, topLevel, host}) {
+        DestroyWindow(window);
+    }
+}
+
+void TestMinimumIsOnlyLowered() {
+    g_settings = Settings{};
+    HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    POINT floor = MinimumTrackSize(GetDpiForWindow(window));
+    POINT lowered = MinimumSeenThroughSubclass(window, {1000, 800});
+    Expect(lowered.x == floor.x && lowered.y == floor.y, "a large program minimum is lowered to the floor");
+    POINT kept = MinimumSeenThroughSubclass(window, {100, 50});
+    Expect(kept.x == 100 && kept.y == 50, "a program minimum below the floor is kept");
+    ReleaseTrackedWindows();
+    DestroyWindow(window);
+}
+
+void TestWindowRules() {
+    g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
+    g_unloading = false;
+    RegisterTestWindowClass();
+    TestReleaseReachesEveryTrackedWindow();
+    TestMinimumIsOnlyLowered();
+    GlobalDeleteAtom(g_trackedProperty);
+}
+
 int main() {
     TestCandidateRules();
     TestStyleAfterCreation();
@@ -130,6 +217,7 @@ int main() {
     TestFrameOrigin();
     TestExclusionList();
     TestFileNameFromPath();
+    TestWindowRules();
     printf(g_failures ? "%d test(s) failed\n" : "all tests passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

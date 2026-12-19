@@ -35,24 +35,26 @@ to **Excluded programs**. Saving applies it immediately. Core Windows shell proc
 are already excluded.
 
 ## What it does
-- Adds the sizing border to top-level windows that have a title bar and no owner window,
-  also when the program gives a window its title bar after creating it.
+- Adds the sizing border to top-level windows that have a title bar and no owner window
+  (tool windows excluded), also when the program gives a window its title bar after creating it.
 - Keeps the sizing border when the program tries to remove it later.
-- Replaces the program's minimum window size with a small, configurable floor and its maximum
-  with the system limit.
+- Lowers the program's minimum window size to a small, configurable floor (a smaller minimum
+  set by the program is kept) and raises its maximum to the system limit.
 - Takes the sizing border away again when the mod is turned off.
 - Leaves fullscreen alone: a program that drops its title bar keeps a clean fullscreen window.
 
 ## Settings
 - **Lift size limits**: ignore the minimum and maximum size the program asks for.
-- **Minimum width / height**: the smallest size a window can be dragged to (in 96 dpi pixels,
-  scaled for the monitor). Windows' own smallest size applies if it is larger.
+- **Minimum width / height**: how far a larger minimum size set by the program is lowered (in
+  96 dpi pixels, scaled for the monitor). Windows' own smallest size applies if it is larger.
 - **Include borderless windows**: also make large windows without a title bar resizable.
   They get a thin sizing border, borderless fullscreen windows included.
 
 ## Limits
 A window that gains the sizing border keeps its outer size, so its content area gets a few
 pixels smaller.
+Dialog boxes built from a dialog template only get the sizing border if they were already open
+when the mod was turned on.
 While a program has a menu or dialog box open, turning the mod off or changing its settings
 may only take effect in that program once it is closed.
 Programs that draw their own frame or enforce size inside their own code (not through
@@ -68,10 +70,10 @@ Programs protected by anti-cheat may object to any injected mod: add them to **E
   $description: Ignore the minimum and maximum window size the program asks for.
 - minimumWidth: 240
   $name: Minimum width
-  $description: Smallest window width in 96 dpi pixels when size limits are lifted.
+  $description: A larger minimum width set by the program is lowered to this, in 96 dpi pixels.
 - minimumHeight: 160
   $name: Minimum height
-  $description: Smallest window height in 96 dpi pixels when size limits are lifted.
+  $description: A larger minimum height set by the program is lowered to this, in 96 dpi pixels.
 - includeBorderless: false
   $name: Include borderless windows
   $description: Also make large windows without a title bar resizable.
@@ -200,10 +202,15 @@ POINT MinimumTrackSize(UINT dpi) {
                                GetSystemMetricsForDpi(SM_CYMINTRACK, dpi), maximum.y)};
 }
 
+POINT LiftedMinimumTrackSize(POINT programMinimum, POINT floor) {
+    return {std::min(programMinimum.x, floor.x), std::min(programMinimum.y, floor.y)};
+}
+
 LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
     LRESULT result = DefSubclassProc(window, WM_GETMINMAXINFO, wParam, lParam);
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
-        info->ptMinTrackSize = MinimumTrackSize(GetDpiForWindow(window));
+        info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize,
+                                                      MinimumTrackSize(GetDpiForWindow(window)));
         info->ptMaxTrackSize = MaximumTrackSize();
     }
     return result;
@@ -389,6 +396,18 @@ BOOL CALLBACK ReleaseTrackedWindow(HWND window, LPARAM) {
     return TRUE;
 }
 
+HWND MessageOnlyRoot() {
+    HWND messageWindow = FindWindowExW(HWND_MESSAGE, nullptr, nullptr, nullptr);
+    return messageWindow ? GetAncestor(messageWindow, GA_PARENT) : nullptr;
+}
+
+void ReleaseTrackedWindows() {
+    EnumChildWindows(GetDesktopWindow(), ReleaseTrackedWindow, 0);
+    if (HWND messageRoot = MessageOnlyRoot()) {
+        EnumChildWindows(messageRoot, ReleaseTrackedWindow, 0);
+    }
+}
+
 PCWSTR FileNameFromPath(PCWSTR path) {
     PCWSTR lastSeparator = wcsrchr(path, L'\\');
     return lastSeparator ? lastSeparator + 1 : path;
@@ -463,12 +482,13 @@ void Wh_ModAfterInit() {
 
 void Wh_ModBeforeUninit() {
     g_unloading = true;
-    EnumWindows(ReleaseTrackedWindow, 0);
+    ReleaseTrackedWindows();
 }
 
 void Wh_ModUninit() {
+    g_unloading = true;
     WaitForCallsInProgress();
-    EnumWindows(ReleaseTrackedWindow, 0);
+    ReleaseTrackedWindows();
     WaitForCallsInProgress();
     GlobalDeleteAtom(g_trackedProperty);
 }
