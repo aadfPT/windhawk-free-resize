@@ -9,3 +9,9 @@
 - Also hook the ANSI window functions.
 - Safer load and unload (asynchronous frame change, second release pass).
 - Unit tests in `tests/`.
+- Fix: windows created without an explicit title bar style (Windows adds the title bar itself) are now made resizable.
+- Fix: windows that get their title bar after creation (for example a game leaving a fullscreen start) are now made resizable.
+- Fix: the sizing border is no longer put back on a fullscreen window when the program changes its style again.
+- Fix: a program could crash when the mod was turned off or its settings saved while one of its windows had a menu or dialog box open; unloading now waits for running calls.
+- Fix: when enabled on running programs, owned windows are left alone and windows that are already resizable are not touched.
+- Fix: a minimum size larger than the screen is capped to the system maximum.

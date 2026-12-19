@@ -48,6 +48,39 @@ void TestCandidateRules() {
     Expect(!IsResizableCandidate(WS_POPUP, 0, nullptr, 100, 80), "small borderless popup is skipped");
 }
 
+void TestStyleAfterCreation() {
+    g_settings = Settings{};
+    Expect(HasCaption(StyleAfterCreation(WS_SYSMENU)), "overlapped window gets a caption from the system");
+    Expect(IsResizableCandidate(StyleAfterCreation(WS_SYSMENU | WS_MINIMIZEBOX), 0, nullptr, 800, 600), "overlapped window without explicit caption is a candidate");
+    Expect(StyleAfterCreation(WS_POPUP) == WS_POPUP, "popup keeps its style");
+    Expect(StyleAfterCreation(WS_CHILD) == WS_CHILD, "child keeps its style");
+    Expect(FrameOriginForStyle(WS_SYSMENU) == FrameOrigin::AddedByMod, "frame origin comes from the requested style");
+}
+
+void TestKeepThickFrame() {
+    g_settings = Settings{};
+    DWORD fixedWindow = WS_CAPTION | WS_SYSMENU;
+    DWORD fullscreen = WS_POPUP | WS_VISIBLE;
+    Expect(ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fixedWindow), "frame is kept when a captioned window stays captioned");
+    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fullscreen), "frame is dropped when entering fullscreen");
+    Expect(!ShouldKeepThickFrame(fullscreen, fullscreen | WS_CLIPCHILDREN), "frame is not added while fullscreen");
+    Expect(ShouldKeepThickFrame(fullscreen, fixedWindow), "frame returns when leaving fullscreen");
+    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, WS_CHILD | WS_CAPTION), "frame is not forced on a window becoming a child");
+    g_settings.includeBorderless = true;
+    Expect(ShouldKeepThickFrame(WS_POPUP | WS_THICKFRAME, WS_POPUP), "borderless window keeps its frame when enabled");
+    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fullscreen), "entering fullscreen still drops the frame when borderless is enabled");
+}
+
+void TestCallsInProgress() {
+    {
+        CallInProgress outer;
+        CallInProgress nested;
+        Expect(g_callsInProgress == 2, "nested calls are counted");
+    }
+    Expect(g_callsInProgress == 0, "finished calls are released");
+    WaitForCallsInProgress();
+}
+
 void TestMinimumTrackSize() {
     g_settings = Settings{};
     POINT atDefaultDpi = MinimumTrackSize(96);
@@ -57,7 +90,16 @@ void TestMinimumTrackSize() {
     g_settings.minimumWidth = 0;
     g_settings.minimumHeight = 0;
     POINT systemOnly = MinimumTrackSize(96);
-    Expect(systemOnly.x >= GetSystemMetricsForDpi(SM_CXMINTRACK, 96), "system minimum applies when the floor is zero");
+    Expect(systemOnly.x == GetSystemMetricsForDpi(SM_CXMINTRACK, 96) && systemOnly.y == GetSystemMetricsForDpi(SM_CYMINTRACK, 96), "system minimum applies when the floor is zero");
+    Expect(MinimumTrackLength(-500, 96, 136, 2000) == 136, "negative floor falls back to the system minimum");
+    Expect(MinimumTrackLength(240, 192, 136, 2000) == 480, "floor scales with dpi");
+    Expect(MinimumTrackLength(100000, 96, 136, 2000) == 2000, "floor never exceeds the system maximum");
+    Expect(MinimumTrackLength(INT_MAX, 192, 136, 2000) == 136, "overflowing floor falls back to the system minimum");
+    g_settings.minimumWidth = INT_MAX;
+    g_settings.minimumHeight = 100000;
+    POINT oversized = MinimumTrackSize(96);
+    POINT maximum = MaximumTrackSize();
+    Expect(oversized.x <= maximum.x && oversized.y <= maximum.y, "minimum never exceeds the maximum");
 }
 
 void TestFrameOrigin() {
@@ -81,6 +123,9 @@ void TestFileNameFromPath() {
 
 int main() {
     TestCandidateRules();
+    TestStyleAfterCreation();
+    TestKeepThickFrame();
+    TestCallsInProgress();
     TestMinimumTrackSize();
     TestFrameOrigin();
     TestExclusionList();
