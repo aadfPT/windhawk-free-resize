@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Refactor for clarity; atom-keyed tracking marker, safer unload, hook failures abort init.
+
 ## 0.2.0
 - Apply to every program by default; blacklist via the Excluded programs setting (core shell processes pre-excluded).
 
