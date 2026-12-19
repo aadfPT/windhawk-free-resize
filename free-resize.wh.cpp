@@ -26,7 +26,7 @@
 # Free Window Resize
 
 Lets you drag the edges of windows that normally cannot be resized, and removes the
-minimum and maximum size an application imposes on its own windows. Made for Stremio,
+minimum and maximum size an application imposes on its own windows.
 works for every program by default.
 
 ## Leave a program out
