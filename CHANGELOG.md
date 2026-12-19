@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.0.0)
+## 1.0.1
 - Apply to every program by default, with an Excluded programs blacklist (blank entries tolerated, core shell processes pre-excluded).
 - Keep fullscreen clean: the sizing border is no longer forced back when a program drops its title bar.
 - Borderless windows are off by default.
