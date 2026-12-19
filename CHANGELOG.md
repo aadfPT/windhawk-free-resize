@@ -1,15 +1,11 @@
 # Changelog
 
-## 1.0.0
-- First stable release, submitted to the Windhawk mod list.
-
-## 0.2.1
-- Refactor for clarity; atom-keyed tracking marker, safer unload, hook failures abort init.
-
-## 0.2.0
-- Apply to every program by default; blacklist via the Excluded programs setting (core shell processes pre-excluded).
-
-## 0.1.0
-- Add sizing border to top-level windows, keep it when the program removes it.
-- Lift program-imposed minimum and maximum window size.
-- Settings: lift size limits, include borderless windows.
+## Unreleased (1.0.0)
+- Apply to every program by default, with an Excluded programs blacklist (blank entries tolerated, core shell processes pre-excluded).
+- Keep fullscreen clean: the sizing border is no longer forced back when a program drops its title bar.
+- Borderless windows are off by default.
+- Configurable minimum width and height, scaled per monitor.
+- Remove the sizing border again when the mod is turned off.
+- Also hook the ANSI window functions.
+- Safer load and unload (asynchronous frame change, second release pass).
+- Unit tests in `tests/`.

@@ -37,16 +37,22 @@ are already excluded.
 ## What it does
 - Adds the sizing border to top-level windows that lack it.
 - Keeps the sizing border when the program tries to remove it later.
-- Replaces the program's minimum and maximum window size with the system limits.
+- Replaces the program's minimum window size with a small, configurable floor and its maximum
+  with the system limit.
+- Takes the sizing border away again when the mod is turned off.
+- Leaves fullscreen alone: a program that drops its title bar keeps a clean fullscreen window.
 
 ## Settings
 - **Lift size limits**: ignore the minimum and maximum size the program asks for.
+- **Minimum width / height**: the smallest size a window can be dragged to (in 96 dpi pixels,
+  scaled for the monitor). Windows' own smallest size applies if it is larger.
 - **Include borderless windows**: also make large windows without a title bar resizable.
   They get a thin sizing border.
 
 ## Limits
 Programs that draw their own frame or enforce size inside their own code (not through
 Windows) may still refuse some sizes.
+Programs protected by anti-cheat may object to any injected mod: add them to **Excluded programs**.
 */
 // ==/WindhawkModReadme==
 
@@ -55,6 +61,12 @@ Windows) may still refuse some sizes.
 - liftSizeLimits: true
   $name: Lift size limits
   $description: Ignore the minimum and maximum window size the program asks for.
+- minimumWidth: 240
+  $name: Minimum width
+  $description: Smallest window width in 96 dpi pixels when size limits are lifted.
+- minimumHeight: 160
+  $name: Minimum height
+  $description: Smallest window height in 96 dpi pixels when size limits are lifted.
 - includeBorderless: false
   $name: Include borderless windows
   $description: Also make large windows without a title bar resizable.
@@ -66,19 +78,28 @@ Windows) may still refuse some sizes.
 
 #include <windhawk_utils.h>
 
+#include <algorithm>
 #include <atomic>
 
 constexpr wchar_t kTrackedPropertyName[] = L"FreeResize.Tracked";
 constexpr wchar_t kExcludedProcessSetting[] = L"excludedProcesses[%d]";
 constexpr int kMinBorderlessWidth = 200;
 constexpr int kMinBorderlessHeight = 150;
-constexpr UINT kFrameChangedFlags =
-    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED |
-    SWP_ASYNCWINDOWPOS;
+constexpr int kMaxConsecutiveBlankExclusions = 3;
+constexpr UINT kFrameChangedFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                                    SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
+
+enum class FrameOrigin : UINT_PTR {
+    Untracked = 0,
+    AddedByMod = 1,
+    AlreadyPresent = 2,
+};
 
 struct Settings {
     bool liftSizeLimits = true;
     bool includeBorderless = false;
+    int minimumWidth = 240;
+    int minimumHeight = 160;
 };
 
 Settings g_settings;
@@ -88,30 +109,36 @@ std::atomic<bool> g_unloading{false};
 void LoadSettings() {
     g_settings.liftSizeLimits = Wh_GetIntSetting(L"liftSizeLimits") != 0;
     g_settings.includeBorderless = Wh_GetIntSetting(L"includeBorderless") != 0;
+    g_settings.minimumWidth = Wh_GetIntSetting(L"minimumWidth");
+    g_settings.minimumHeight = Wh_GetIntSetting(L"minimumHeight");
 }
 
 LPCWSTR TrackedPropertyKey() {
     return MAKEINTATOM(g_trackedProperty);
 }
 
-bool IsTracked(HWND window) {
-    return GetPropW(window, TrackedPropertyKey()) != nullptr;
+FrameOrigin FrameOriginOf(HWND window) {
+    return static_cast<FrameOrigin>(reinterpret_cast<UINT_PTR>(GetPropW(window, TrackedPropertyKey())));
 }
 
-void MarkTracked(HWND window) {
-    SetPropW(window, TrackedPropertyKey(), reinterpret_cast<HANDLE>(TRUE));
+bool IsTracked(HWND window) {
+    return FrameOriginOf(window) != FrameOrigin::Untracked;
+}
+
+void MarkTracked(HWND window, FrameOrigin origin) {
+    SetPropW(window, TrackedPropertyKey(), reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(origin)));
 }
 
 void UnmarkTracked(HWND window) {
     RemovePropW(window, TrackedPropertyKey());
 }
 
-bool IsTopLevelAppWindow(DWORD style, DWORD exStyle, HWND parent) {
-    return !(style & WS_CHILD) && !parent && !(exStyle & WS_EX_TOOLWINDOW);
-}
-
 bool HasCaption(DWORD style) {
     return (style & WS_CAPTION) == WS_CAPTION;
+}
+
+bool IsTopLevelAppWindow(DWORD style, DWORD exStyle, HWND parent) {
+    return !(style & WS_CHILD) && !parent && !(exStyle & WS_EX_TOOLWINDOW);
 }
 
 bool IsLargeBorderlessPopup(DWORD style, int width, int height) {
@@ -124,15 +151,30 @@ bool IsResizableCandidate(DWORD style, DWORD exStyle, HWND parent, int width, in
            (HasCaption(style) || IsLargeBorderlessPopup(style, width, height));
 }
 
-void LiftTrackSizeLimits(MINMAXINFO* info) {
-    info->ptMinTrackSize = {GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK)};
-    info->ptMaxTrackSize = {GetSystemMetrics(SM_CXMAXTRACK), GetSystemMetrics(SM_CYMAXTRACK)};
+FrameOrigin FrameOriginForStyle(DWORD style) {
+    return (style & WS_THICKFRAME) ? FrameOrigin::AlreadyPresent : FrameOrigin::AddedByMod;
+}
+
+int ScaleToDpi(int value, UINT dpi) {
+    return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
+}
+
+POINT MinimumTrackSize(UINT dpi) {
+    return {std::max(ScaleToDpi(g_settings.minimumWidth, dpi),
+                     GetSystemMetricsForDpi(SM_CXMINTRACK, dpi)),
+            std::max(ScaleToDpi(g_settings.minimumHeight, dpi),
+                     GetSystemMetricsForDpi(SM_CYMINTRACK, dpi))};
+}
+
+POINT MaximumTrackSize() {
+    return {GetSystemMetrics(SM_CXMAXTRACK), GetSystemMetrics(SM_CYMAXTRACK)};
 }
 
 LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
     LRESULT result = DefSubclassProc(window, WM_GETMINMAXINFO, wParam, lParam);
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
-        LiftTrackSizeLimits(info);
+        info->ptMinTrackSize = MinimumTrackSize(GetDpiForWindow(window));
+        info->ptMaxTrackSize = MaximumTrackSize();
     }
     return result;
 }
@@ -152,14 +194,27 @@ LRESULT CALLBACK FreeResizeSubclassProc(HWND window, UINT message, WPARAM wParam
     return DefSubclassProc(window, message, wParam, lParam);
 }
 
-void Track(HWND window) {
-    MarkTracked(window);
+void Track(HWND window, FrameOrigin origin) {
+    if (IsTracked(window)) {
+        return;
+    }
+    MarkTracked(window, origin);
     WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0);
 }
 
+void RemoveThickFrame(HWND window) {
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    SetWindowLongPtrW(window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_THICKFRAME));
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, kFrameChangedFlags);
+}
+
 void Release(HWND window) {
-    WindhawkUtils::RemoveWindowSubclassFromAnyThread(window, FreeResizeSubclassProc);
+    FrameOrigin origin = FrameOriginOf(window);
     UnmarkTracked(window);
+    WindhawkUtils::RemoveWindowSubclassFromAnyThread(window, FreeResizeSubclassProc);
+    if (origin == FrameOrigin::AddedByMod) {
+        RemoveThickFrame(window);
+    }
 }
 
 bool IsLeavingCaptionedMode(HWND window, DWORD newStyle) {
@@ -176,21 +231,38 @@ StyleValue KeepThickFrameIfTracked(HWND window, int index, StyleValue value) {
     return value;
 }
 
+template <typename CreateWindowFn, typename Name>
+HWND CreateWindowWithFreeResize(CreateWindowFn original, DWORD exStyle, Name className,
+                                Name windowName, DWORD style, int x, int y, int width, int height,
+                                HWND parent, HMENU menu, HINSTANCE instance, LPVOID param) {
+    bool candidate = IsResizableCandidate(style, exStyle, parent, width, height) &&
+                     !g_unloading.load(std::memory_order_relaxed);
+    FrameOrigin origin = FrameOriginForStyle(style);
+    if (candidate) {
+        style |= WS_THICKFRAME;
+    }
+    HWND window = original(exStyle, className, windowName, style, x, y, width, height, parent, menu,
+                           instance, param);
+    if (window && candidate) {
+        Track(window, origin);
+    }
+    return window;
+}
+
 decltype(&CreateWindowExW) CreateWindowExW_Original;
 HWND WINAPI CreateWindowExW_Hook(DWORD exStyle, LPCWSTR className, LPCWSTR windowName, DWORD style,
                                  int x, int y, int width, int height, HWND parent, HMENU menu,
                                  HINSTANCE instance, LPVOID param) {
-    bool candidate = IsResizableCandidate(style, exStyle, parent, width, height) &&
-                     !g_unloading.load(std::memory_order_relaxed);
-    if (candidate) {
-        style |= WS_THICKFRAME;
-    }
-    HWND window = CreateWindowExW_Original(exStyle, className, windowName, style, x, y, width,
-                                           height, parent, menu, instance, param);
-    if (window && candidate) {
-        Track(window);
-    }
-    return window;
+    return CreateWindowWithFreeResize(CreateWindowExW_Original, exStyle, className, windowName,
+                                      style, x, y, width, height, parent, menu, instance, param);
+}
+
+decltype(&CreateWindowExA) CreateWindowExA_Original;
+HWND WINAPI CreateWindowExA_Hook(DWORD exStyle, LPCSTR className, LPCSTR windowName, DWORD style,
+                                 int x, int y, int width, int height, HWND parent, HMENU menu,
+                                 HINSTANCE instance, LPVOID param) {
+    return CreateWindowWithFreeResize(CreateWindowExA_Original, exStyle, className, windowName,
+                                      style, x, y, width, height, parent, menu, instance, param);
 }
 
 decltype(&SetWindowLongW) SetWindowLongW_Original;
@@ -198,10 +270,20 @@ LONG WINAPI SetWindowLongW_Hook(HWND window, int index, LONG value) {
     return SetWindowLongW_Original(window, index, KeepThickFrameIfTracked(window, index, value));
 }
 
+decltype(&SetWindowLongA) SetWindowLongA_Original;
+LONG WINAPI SetWindowLongA_Hook(HWND window, int index, LONG value) {
+    return SetWindowLongA_Original(window, index, KeepThickFrameIfTracked(window, index, value));
+}
+
 #ifdef _WIN64
 decltype(&SetWindowLongPtrW) SetWindowLongPtrW_Original;
 LONG_PTR WINAPI SetWindowLongPtrW_Hook(HWND window, int index, LONG_PTR value) {
     return SetWindowLongPtrW_Original(window, index, KeepThickFrameIfTracked(window, index, value));
+}
+
+decltype(&SetWindowLongPtrA) SetWindowLongPtrA_Original;
+LONG_PTR WINAPI SetWindowLongPtrA_Hook(HWND window, int index, LONG_PTR value) {
+    return SetWindowLongPtrA_Original(window, index, KeepThickFrameIfTracked(window, index, value));
 }
 #endif
 
@@ -235,7 +317,7 @@ BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
     }
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     if (IsExistingResizableCandidate(window, style)) {
-        Track(window);
+        Track(window, FrameOriginForStyle(static_cast<DWORD>(style)));
         ApplyThickFrame(window, style);
     }
     return TRUE;
@@ -254,15 +336,20 @@ PCWSTR FileNameFromPath(PCWSTR path) {
 }
 
 bool IsProcessNameExcluded(PCWSTR processName) {
-    for (int index = 0;; index++) {
+    int consecutiveBlankEntries = 0;
+    for (int index = 0; consecutiveBlankEntries < kMaxConsecutiveBlankExclusions; index++) {
         auto entry = WindhawkUtils::StringSetting::make(kExcludedProcessSetting, index);
-        if (!entry.get() || !*entry.get()) {
-            return false;
+        PCWSTR excludedName = entry.get();
+        if (!excludedName || !*excludedName) {
+            consecutiveBlankEntries++;
+            continue;
         }
-        if (_wcsicmp(entry, processName) == 0) {
+        consecutiveBlankEntries = 0;
+        if (_wcsicmp(excludedName, processName) == 0) {
             return true;
         }
     }
+    return false;
 }
 
 bool IsCurrentProcessExcluded() {
@@ -278,12 +365,18 @@ bool InstallHooks() {
     bool installed =
         WindhawkUtils::SetFunctionHook(CreateWindowExW, CreateWindowExW_Hook,
                                        &CreateWindowExW_Original) &&
+        WindhawkUtils::SetFunctionHook(CreateWindowExA, CreateWindowExA_Hook,
+                                       &CreateWindowExA_Original) &&
         WindhawkUtils::SetFunctionHook(SetWindowLongW, SetWindowLongW_Hook,
-                                       &SetWindowLongW_Original);
+                                       &SetWindowLongW_Original) &&
+        WindhawkUtils::SetFunctionHook(SetWindowLongA, SetWindowLongA_Hook,
+                                       &SetWindowLongA_Original);
 #ifdef _WIN64
-    installed = installed && WindhawkUtils::SetFunctionHook(SetWindowLongPtrW,
-                                                            SetWindowLongPtrW_Hook,
-                                                            &SetWindowLongPtrW_Original);
+    installed = installed &&
+                WindhawkUtils::SetFunctionHook(SetWindowLongPtrW, SetWindowLongPtrW_Hook,
+                                               &SetWindowLongPtrW_Original) &&
+                WindhawkUtils::SetFunctionHook(SetWindowLongPtrA, SetWindowLongPtrA_Hook,
+                                               &SetWindowLongPtrA_Original);
 #endif
     return installed;
 }
