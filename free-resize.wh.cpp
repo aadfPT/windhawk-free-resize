@@ -44,6 +44,13 @@ Core Windows shell processes are already excluded.
 - Takes the sizing border away again when the mod is turned off.
 - Leaves fullscreen alone: a program that drops its title bar keeps a clean fullscreen window.
 
+## Compared with other mods
+- **Force thick frames** adds the same sizing border when a window is created. This mod also lifts
+  size limits, keeps the border through later style changes, handles windows already open and
+  fullscreen, skips owned and tool windows, and removes the border when turned off.
+- **Explorer No Minimum Window Size** covers File Explorer only, which this mod excludes.
+- **MultiWM Companion** can remove minimum sizes for MultiWM users but adds no sizing border.
+
 ## Settings
 - **Lift size limits**: ignore the minimum and maximum size the program asks for.
 - **Minimum width / height**: how far a larger minimum size set by the program is lowered (in
