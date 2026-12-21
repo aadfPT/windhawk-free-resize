@@ -18,7 +18,7 @@
 // @exclude         StartMenuExperienceHost.exe
 // @exclude         SearchHost.exe
 // @exclude         windhawk.exe
-// @compilerOptions -lcomctl32
+// @compilerOptions -lcomctl32 -lgdi32
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -230,6 +230,33 @@ FrameOrigin FrameOriginForStyle(DWORD style) {
     return (style & WS_THICKFRAME) ? FrameOrigin::AlreadyPresent : FrameOrigin::AddedByMod;
 }
 
+template <typename Function>
+Function FindUser32Function(const char* name) {
+    return reinterpret_cast<Function>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), name)));
+}
+
+UINT DpiOfWindow(HWND window) {
+    static const auto getDpiForWindow =
+        FindUser32Function<UINT(WINAPI*)(HWND)>("GetDpiForWindow");
+    if (getDpiForWindow) {
+        return getDpiForWindow(window);
+    }
+    HDC screen = GetDC(nullptr);
+    if (!screen) {
+        return USER_DEFAULT_SCREEN_DPI;
+    }
+    int dpi = GetDeviceCaps(screen, LOGPIXELSX);
+    ReleaseDC(nullptr, screen);
+    return dpi;
+}
+
+int SystemMetricForDpi(int index, UINT dpi) {
+    static const auto getSystemMetricsForDpi =
+        FindUser32Function<int(WINAPI*)(int, UINT)>("GetSystemMetricsForDpi");
+    return getSystemMetricsForDpi ? getSystemMetricsForDpi(index, dpi) : GetSystemMetrics(index);
+}
+
 int ScaleToDpi(int value, UINT dpi) {
     return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
 }
@@ -246,9 +273,9 @@ int MinimumTrackLength(int configuredLength, UINT dpi, int systemMinimum, int sy
 POINT MinimumTrackSize(UINT dpi) {
     POINT maximum = MaximumTrackSize();
     return {MinimumTrackLength(g_settings.minimumWidth, dpi,
-                               GetSystemMetricsForDpi(SM_CXMINTRACK, dpi), maximum.x),
+                               SystemMetricForDpi(SM_CXMINTRACK, dpi), maximum.x),
             MinimumTrackLength(g_settings.minimumHeight, dpi,
-                               GetSystemMetricsForDpi(SM_CYMINTRACK, dpi), maximum.y)};
+                               SystemMetricForDpi(SM_CYMINTRACK, dpi), maximum.y)};
 }
 
 POINT RaisedMaximumTrackSize(POINT programMaximum, POINT ceiling) {
@@ -274,7 +301,7 @@ LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
     }
     LRESULT result = DefSubclassProc(window, WM_GETMINMAXINFO, wParam, lParam);
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
-        UINT dpi = GetDpiForWindow(window);
+        UINT dpi = DpiOfWindow(window);
         info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize, MinimumTrackSize(dpi));
         info->ptMaxTrackSize = RaisedMaximumTrackSize(info->ptMaxTrackSize, MaximumTrackSize());
         if (HasCaption(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)))) {
@@ -514,9 +541,9 @@ BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
     }
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     SIZE size = WindowSize(window);
-    UINT dpi = GetDpiForWindow(window);
-    POINT emptySize = {GetSystemMetricsForDpi(SM_CXMINTRACK, dpi),
-                       GetSystemMetricsForDpi(SM_CYMINTRACK, dpi)};
+    UINT dpi = DpiOfWindow(window);
+    POINT emptySize = {SystemMetricForDpi(SM_CXMINTRACK, dpi),
+                       SystemMetricForDpi(SM_CYMINTRACK, dpi)};
     if (!IsHiddenPlaceholder(static_cast<DWORD>(style), size.cx, size.cy, emptySize) &&
         IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         Track(window, FrameOriginForStyle(static_cast<DWORD>(style)));
