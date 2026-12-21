@@ -1,10 +1,10 @@
 # Free Window Resize
 
-A [Windhawk](https://windhawk.net) mod that makes fixed-size windows freely resizable and lifts the minimum/maximum size a program imposes. Works on every program by default; leave programs out with the **Excluded programs** setting.
+A [Windhawk](https://windhawk.net) mod that makes fixed-size windows freely resizable and lifts the minimum/maximum size a program imposes. Works on every program by default; leave programs out with the custom process exclusion list in the mod's **Advanced** tab.
 
 ## Install
 1. In Windhawk choose **Create a new mod**, replace the template with the contents of `free-resize.wh.cpp`, then **Compile Mod** and **Enable**.
-2. To leave a program out: mod Settings > **Excluded programs**, one `.exe` per entry.
+2. To leave a program out: the mod's **Advanced** tab > custom process exclusion list. Anti-cheat protected programs belong in Windhawk's own **Process exclusion list**.
 
 ## Test
 ```powershell

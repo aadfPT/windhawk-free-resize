@@ -30,9 +30,8 @@ minimum and maximum size an application imposes on its own windows, maximized si
 It works for every program by default.
 
 ## Leave a program out
-Open the mod's **Settings** and add the program's `.exe` name (for example `game.exe`)
-to **Excluded programs**. Saving applies it immediately. Core Windows shell processes
-are already excluded.
+Open the mod's **Advanced** tab and add the program to its custom process exclusion list.
+Core Windows shell processes are already excluded.
 
 ## What it does
 - Adds the sizing border to top-level windows that have a title bar and no owner window
@@ -64,7 +63,10 @@ Programs that draw their own frame or enforce size inside their own code (not th
 Windows) may still refuse some sizes.
 A program that makes its own window resizable after creation without also adding a maximize button
 cannot be told apart from the mod's border, so turning the mod off makes that window fixed again.
-Programs protected by anti-cheat may object to any injected mod: add them to **Excluded programs**.
+Programs protected by anti-cheat may object to any injected code. Excluding them from this mod is
+not enough: add them to Windhawk's **Process exclusion list** (Settings > Advanced settings > More
+advanced settings), see
+https://github.com/ramensoftware/windhawk/wiki/Troubleshooting#windhawk-isnt-compatible-with-a-specific-program
 */
 // ==/WindhawkModReadme==
 
@@ -82,9 +84,6 @@ Programs protected by anti-cheat may object to any injected mod: add them to **E
 - includeBorderless: false
   $name: Include borderless windows
   $description: Also make large windows without a title bar resizable.
-- excludedProcesses: [""]
-  $name: Excluded programs
-  $description: Executable names the mod must leave alone, such as game.exe.
 */
 // ==/WindhawkModSettings==
 
@@ -94,10 +93,8 @@ Programs protected by anti-cheat may object to any injected mod: add them to **E
 #include <atomic>
 
 constexpr wchar_t kTrackedPropertyName[] = L"FreeResize.Tracked";
-constexpr wchar_t kExcludedProcessSetting[] = L"excludedProcesses[%d]";
 constexpr int kMinBorderlessWidth = 200;
 constexpr int kMinBorderlessHeight = 150;
-constexpr int kMaxConsecutiveBlankExclusions = 3;
 constexpr LONG kMaxSizeTolerance = 32;
 constexpr DWORD kOverlayExStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
 constexpr DWORD kUnloadPollMilliseconds = 100;
@@ -467,37 +464,6 @@ void ReleaseTrackedWindows() {
     }
 }
 
-PCWSTR FileNameFromPath(PCWSTR path) {
-    PCWSTR lastSeparator = wcsrchr(path, L'\\');
-    return lastSeparator ? lastSeparator + 1 : path;
-}
-
-bool IsProcessNameExcluded(PCWSTR processName) {
-    int consecutiveBlankEntries = 0;
-    for (int index = 0; consecutiveBlankEntries < kMaxConsecutiveBlankExclusions; index++) {
-        auto entry = WindhawkUtils::StringSetting::make(kExcludedProcessSetting, index);
-        PCWSTR excludedName = entry.get();
-        if (!excludedName || !*excludedName) {
-            consecutiveBlankEntries++;
-            continue;
-        }
-        consecutiveBlankEntries = 0;
-        if (_wcsicmp(excludedName, processName) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool IsCurrentProcessExcluded() {
-    wchar_t path[MAX_PATH];
-    DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-    if (length == 0 || length >= ARRAYSIZE(path)) {
-        return false;
-    }
-    return IsProcessNameExcluded(FileNameFromPath(path));
-}
-
 bool InstallHooks() {
     bool installed =
         WindhawkUtils::SetFunctionHook(CreateWindowExW, CreateWindowExW_Hook,
@@ -519,9 +485,6 @@ bool InstallHooks() {
 }
 
 BOOL Wh_ModInit() {
-    if (IsCurrentProcessExcluded()) {
-        return FALSE;
-    }
     LoadSettings();
     if (!InstallHooks()) {
         Wh_Log(L"Failed to hook window functions");
