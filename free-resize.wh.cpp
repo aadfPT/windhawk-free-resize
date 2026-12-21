@@ -115,7 +115,6 @@ enum class FrameOrigin : UINT_PTR {
     Untracked = 0,
     AddedByMod = 1,
     AlreadyPresent = 2,
-    Unsupported = 3,
 };
 
 struct Settings {
@@ -343,17 +342,14 @@ void Track(HWND window, FrameOrigin origin) {
         return;
     }
     MarkTracked(window, origin);
-    bool remembered = RememberTrackedWindow(window);
-    if (remembered &&
+    if (RememberTrackedWindow(window) &&
         WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0)) {
         return;
     }
-    MarkTracked(window, FrameOrigin::Unsupported);
+    ForgetTrackedWindow(window);
+    UnmarkTracked(window);
     if (origin == FrameOrigin::AddedByMod) {
         RemoveThickFrame(window);
-    }
-    if (!remembered) {
-        UnmarkTracked(window);
     }
 }
 
@@ -425,7 +421,7 @@ StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     auto requestedStyle = static_cast<DWORD>(value);
     TrackWindowGainingCaption(window, requestedStyle);
     FrameOrigin origin = FrameOriginOf(window);
-    if (origin == FrameOrigin::Untracked || origin == FrameOrigin::Unsupported) {
+    if (origin == FrameOrigin::Untracked) {
         return value;
     }
     auto currentStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
@@ -529,7 +525,7 @@ bool IsOwnedByCurrentProcess(HWND window) {
 
 void AddMissingThickFrame(HWND window) {
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    if ((style & WS_THICKFRAME) || FrameOriginOf(window) == FrameOrigin::Unsupported ||
+    if ((style & WS_THICKFRAME) || !IsTracked(window) ||
         !IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         return;
     }
