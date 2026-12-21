@@ -6,6 +6,7 @@
 - Fix: windows the mod cannot attach to are no longer kept in its list.
 - Fix: with "Include borderless windows" on, a window gets the same border however often it writes its style, and small or overlay windows get none.
 - Fix: unresponsive windows are skipped when the mod is turned on; the readme documents the remaining limits.
+- Fix: hidden 1x1 helper windows are skipped, a huge minimum size setting is capped instead of ignored, and the window marker is set up before the hooks.
 
 ## 1.1.0
 - The "Excluded programs" setting is gone: use the exclusion list in the mod's Advanced tab. The readme now sends anti-cheat protected programs to Windhawk's Process exclusion list.

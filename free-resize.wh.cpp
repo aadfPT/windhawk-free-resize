@@ -273,8 +273,9 @@ POINT MaximumTrackSize() {
 }
 
 int MinimumTrackLength(int configuredLength, UINT dpi, int systemMinimum, int systemMaximum) {
-    return std::clamp(ScaleToDpi(configuredLength, dpi), systemMinimum,
-                      std::max(systemMinimum, systemMaximum));
+    int ceiling = std::max(systemMinimum, systemMaximum);
+    return std::clamp(ScaleToDpi(std::clamp(configuredLength, 0, ceiling), dpi), systemMinimum,
+                      ceiling);
 }
 
 POINT MinimumTrackSize(UINT dpi) {
@@ -452,7 +453,7 @@ HWND CreateWindowWithFreeResize(DWORD exStyle, DWORD style, int width, int heigh
     CallInProgress call;
     bool candidate = IsResizableCandidate(StyleAfterCreation(style), exStyle, parent, width,
                                           height) &&
-                     !IsHiddenPlaceholder(style, width, height, {0, 0}) &&
+                     !IsHiddenPlaceholder(style, width, height, {1, 1}) &&
                      !g_unloading.load(std::memory_order_relaxed);
     FrameOrigin origin = FrameOriginForStyle(style);
     HWND window = create(candidate ? style | WS_THICKFRAME : style);
@@ -616,13 +617,14 @@ bool InstallHooks() {
 
 BOOL Wh_ModInit() {
     LoadSettings();
-    if (!InstallHooks()) {
-        Wh_Log(L"Failed to hook window functions");
-        return FALSE;
-    }
     g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
     if (!g_trackedProperty) {
         Wh_Log(L"GlobalAddAtomW failed: %u", GetLastError());
+        return FALSE;
+    }
+    if (!InstallHooks()) {
+        Wh_Log(L"Failed to hook window functions");
+        GlobalDeleteAtom(g_trackedProperty);
         return FALSE;
     }
     return TRUE;

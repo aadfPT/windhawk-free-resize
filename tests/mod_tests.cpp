@@ -117,7 +117,7 @@ void TestMinimumTrackSize() {
     Expect(MinimumTrackLength(-500, 96, 136, 2000) == 136, "negative floor falls back to the system minimum");
     Expect(MinimumTrackLength(240, 192, 136, 2000) == 480, "floor scales with dpi");
     Expect(MinimumTrackLength(100000, 96, 136, 2000) == 2000, "floor never exceeds the system maximum");
-    Expect(MinimumTrackLength(INT_MAX, 192, 136, 2000) == 136, "overflowing floor falls back to the system minimum");
+    Expect(MinimumTrackLength(INT_MAX, 192, 136, 2000) == 2000, "a huge floor is capped at the system maximum");
     g_settings.minimumWidth = INT_MAX;
     g_settings.minimumHeight = 100000;
     POINT oversized = MinimumTrackSize(96);
