@@ -3,6 +3,7 @@
 ## 1.1.0
 - The "Excluded programs" setting is gone: use the exclusion list in the mod's Advanced tab. The readme now sends anti-cheat protected programs to Windhawk's Process exclusion list.
 - Readme compares the mod with similar ones.
+- Fix: a program that allows windows larger than the screen keeps that maximum.
 
 ## 1.0.4
 - Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.

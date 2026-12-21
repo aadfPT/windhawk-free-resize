@@ -215,6 +215,10 @@ POINT MinimumTrackSize(UINT dpi) {
                                GetSystemMetricsForDpi(SM_CYMINTRACK, dpi), maximum.y)};
 }
 
+POINT RaisedMaximumTrackSize(POINT programMaximum, POINT ceiling) {
+    return {std::max(programMaximum.x, ceiling.x), std::max(programMaximum.y, ceiling.y)};
+}
+
 POINT LiftedMinimumTrackSize(POINT programMinimum, POINT floor) {
     return {std::min(programMinimum.x, floor.x), std::min(programMinimum.y, floor.y)};
 }
@@ -235,7 +239,7 @@ LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
         info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize,
                                                       MinimumTrackSize(GetDpiForWindow(window)));
-        info->ptMaxTrackSize = MaximumTrackSize();
+        info->ptMaxTrackSize = RaisedMaximumTrackSize(info->ptMaxTrackSize, MaximumTrackSize());
         if (HasCaption(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)))) {
             RestoreDefaultMaximum(defaults.ptMaxSize.x, defaults.ptMaxPosition.x, info->ptMaxSize.x,
                                   info->ptMaxPosition.x);

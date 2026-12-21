@@ -104,11 +104,15 @@ void TestFrameOrigin() {
 
 POINT g_programMinimum{};
 POINT g_programMaximum{};
+POINT g_programMaxTrack{};
 
 LRESULT CALLBACK MinimumSettingWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_GETMINMAXINFO) {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
         info->ptMinTrackSize = g_programMinimum;
+        if (g_programMaxTrack.x) {
+            info->ptMaxTrackSize = g_programMaxTrack;
+        }
         if (g_programMaximum.x) {
             info->ptMaxSize = g_programMaximum;
             info->ptMaxPosition = {100, 100};
@@ -263,6 +267,24 @@ void TestMaximizedSizeIsRestored() {
     DestroyWindow(window);
 }
 
+void TestMaximumTrackSizeIsOnlyRaised() {
+    g_settings = Settings{};
+    HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    auto maximumSeen = [window](POINT program) {
+        g_programMaxTrack = program;
+        MINMAXINFO info{};
+        SendMessageW(window, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
+        g_programMaxTrack = {};
+        return info.ptMaxTrackSize;
+    };
+    POINT huge = maximumSeen({50000, 50000});
+    Expect(huge.x == 50000 && huge.y == 50000, "a larger program maximum is kept");
+    POINT small = maximumSeen({300, 300});
+    Expect(small.x == MaximumTrackSize().x && small.y == MaximumTrackSize().y, "a small program maximum is raised");
+    ReleaseTrackedWindows();
+    DestroyWindow(window);
+}
+
 void TestLaterCaptionAndAdoption() {
     g_settings = Settings{};
     HWND later = CreateHiddenWindow(WS_POPUP);
@@ -298,6 +320,7 @@ void TestWindowRules() {
     TestAddedFrameIsDropped();
     TestFrameOriginFollowsTheProgram();
     TestMaximizedSizeIsRestored();
+    TestMaximumTrackSizeIsOnlyRaised();
     TestLaterCaptionAndAdoption();
     TestBorderlessCreation();
     GlobalDeleteAtom(g_trackedProperty);
