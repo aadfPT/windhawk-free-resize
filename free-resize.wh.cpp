@@ -45,9 +45,9 @@ Core Windows shell processes are already excluded.
 - Leaves fullscreen alone: a program that drops its title bar keeps a clean fullscreen window.
 
 ## Compared with other mods
-- **Force thick frames** adds the same sizing border when a window is created. This mod also lifts
-  size limits, keeps the border through later style changes, handles windows already open and
-  fullscreen, skips owned and tool windows, and removes the border when turned off.
+- **Force thick frames** adds the same sizing border when a window or dialog box is created.
+  This mod also lifts size limits, keeps the border through later style changes, handles windows
+  already open and fullscreen, skips owned and tool windows, and removes the border when turned off.
 - **Explorer No Minimum Window Size** covers File Explorer only, which this mod excludes.
 - **MultiWM Companion** can remove minimum sizes for MultiWM users but adds no sizing border.
 
@@ -62,8 +62,10 @@ Core Windows shell processes are already excluded.
 ## Limits
 A window that gains the sizing border keeps its outer size, so its content area gets a few
 pixels smaller.
-Dialog boxes built from a dialog template only get the sizing border if they were already open
-when the mod was turned on.
+Message boxes and dialog boxes opened without an owner window become resizable too, even
+though their content does not follow the new size.
+On Windows 7, 8 and 32-bit Windows, dialog boxes built from a dialog template only get the
+sizing border if they were already open when the mod was turned on.
 While a program has a menu or dialog box open, turning the mod off or changing **Include borderless windows**
 may only take effect in that program once it is closed.
 Programs that draw their own frame or enforce size inside their own code (not through
@@ -409,41 +411,59 @@ StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     return value;
 }
 
-template <typename CreateWindowFn, typename Name>
-HWND CreateWindowWithFreeResize(CreateWindowFn original, DWORD exStyle, Name className,
-                                Name windowName, DWORD style, int x, int y, int width, int height,
-                                HWND parent, HMENU menu, HINSTANCE instance, LPVOID param) {
+template <typename CreateWindowFn>
+HWND CreateWindowWithFreeResize(DWORD exStyle, DWORD style, int width, int height, HWND parent,
+                                CreateWindowFn create) {
     CallInProgress call;
     bool candidate = IsResizableCandidate(StyleAfterCreation(style), exStyle, parent, width,
                                           height) &&
                      !IsHiddenPlaceholder(style, width, height, {0, 0}) &&
                      !g_unloading.load(std::memory_order_relaxed);
     FrameOrigin origin = FrameOriginForStyle(style);
-    if (candidate) {
-        style |= WS_THICKFRAME;
-    }
-    HWND window = original(exStyle, className, windowName, style, x, y, width, height, parent, menu,
-                           instance, param);
+    HWND window = create(candidate ? style | WS_THICKFRAME : style);
     if (window && candidate) {
         Track(window, origin);
     }
     return window;
 }
 
+using NtUserCreateWindowEx_t = HWND(WINAPI*)(DWORD exStyle, void* className, void* versionedClass,
+                                             void* windowName, DWORD style, int x, int y, int width,
+                                             int height, HWND parent, HMENU menu,
+                                             HINSTANCE instance, LPVOID param, void* flags,
+                                             void* reserved1, void* reserved2, void* reserved3);
+NtUserCreateWindowEx_t NtUserCreateWindowEx_Original;
+HWND WINAPI NtUserCreateWindowEx_Hook(DWORD exStyle, void* className, void* versionedClass,
+                                      void* windowName, DWORD style, int x, int y, int width,
+                                      int height, HWND parent, HMENU menu, HINSTANCE instance,
+                                      LPVOID param, void* flags, void* reserved1, void* reserved2,
+                                      void* reserved3) {
+    return CreateWindowWithFreeResize(exStyle, style, width, height, parent, [&](DWORD finalStyle) {
+        return NtUserCreateWindowEx_Original(exStyle, className, versionedClass, windowName,
+                                             finalStyle, x, y, width, height, parent, menu,
+                                             instance, param, flags, reserved1, reserved2,
+                                             reserved3);
+    });
+}
+
 decltype(&CreateWindowExW) CreateWindowExW_Original;
 HWND WINAPI CreateWindowExW_Hook(DWORD exStyle, LPCWSTR className, LPCWSTR windowName, DWORD style,
                                  int x, int y, int width, int height, HWND parent, HMENU menu,
                                  HINSTANCE instance, LPVOID param) {
-    return CreateWindowWithFreeResize(CreateWindowExW_Original, exStyle, className, windowName,
-                                      style, x, y, width, height, parent, menu, instance, param);
+    return CreateWindowWithFreeResize(exStyle, style, width, height, parent, [&](DWORD finalStyle) {
+        return CreateWindowExW_Original(exStyle, className, windowName, finalStyle, x, y, width,
+                                        height, parent, menu, instance, param);
+    });
 }
 
 decltype(&CreateWindowExA) CreateWindowExA_Original;
 HWND WINAPI CreateWindowExA_Hook(DWORD exStyle, LPCSTR className, LPCSTR windowName, DWORD style,
                                  int x, int y, int width, int height, HWND parent, HMENU menu,
                                  HINSTANCE instance, LPVOID param) {
-    return CreateWindowWithFreeResize(CreateWindowExA_Original, exStyle, className, windowName,
-                                      style, x, y, width, height, parent, menu, instance, param);
+    return CreateWindowWithFreeResize(exStyle, style, width, height, parent, [&](DWORD finalStyle) {
+        return CreateWindowExA_Original(exStyle, className, windowName, finalStyle, x, y, width,
+                                        height, parent, menu, instance, param);
+    });
 }
 
 decltype(&SetWindowLongW) SetWindowLongW_Original;
@@ -513,12 +533,38 @@ void ReleaseTrackedWindows() {
     }
 }
 
+bool IsWow64StubPoppingSeventeenArguments(const BYTE* code) {
+    return code[0] == 0xB8 && code[5] == 0xBA && code[10] == 0xFF && code[11] == 0xD2 &&
+           code[12] == 0xC2 && code[13] == 0x44 && code[14] == 0x00;
+}
+
+NtUserCreateWindowEx_t FindNtUserCreateWindowEx() {
+    HMODULE win32u = GetModuleHandleW(L"win32u.dll");
+    auto function = win32u ? reinterpret_cast<NtUserCreateWindowEx_t>(
+                                 GetProcAddress(win32u, "NtUserCreateWindowEx"))
+                           : nullptr;
+#ifndef _WIN64
+    if (function && !IsWow64StubPoppingSeventeenArguments(reinterpret_cast<const BYTE*>(function))) {
+        return nullptr;
+    }
+#endif
+    return function;
+}
+
+bool HookWindowCreation() {
+    if (NtUserCreateWindowEx_t function = FindNtUserCreateWindowEx()) {
+        return WindhawkUtils::SetFunctionHook(function, NtUserCreateWindowEx_Hook,
+                                              &NtUserCreateWindowEx_Original);
+    }
+    return WindhawkUtils::SetFunctionHook(CreateWindowExW, CreateWindowExW_Hook,
+                                          &CreateWindowExW_Original) &&
+           WindhawkUtils::SetFunctionHook(CreateWindowExA, CreateWindowExA_Hook,
+                                          &CreateWindowExA_Original);
+}
+
 bool InstallHooks() {
     bool installed =
-        WindhawkUtils::SetFunctionHook(CreateWindowExW, CreateWindowExW_Hook,
-                                       &CreateWindowExW_Original) &&
-        WindhawkUtils::SetFunctionHook(CreateWindowExA, CreateWindowExA_Hook,
-                                       &CreateWindowExA_Original) &&
+        HookWindowCreation() &&
         WindhawkUtils::SetFunctionHook(SetWindowLongW, SetWindowLongW_Hook,
                                        &SetWindowLongW_Original) &&
         WindhawkUtils::SetFunctionHook(SetWindowLongA, SetWindowLongA_Hook,

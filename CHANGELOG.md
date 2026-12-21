@@ -9,6 +9,7 @@
 - Changing the size settings no longer reloads the mod in every program.
 - Fix: hidden empty helper windows are no longer tracked, so they cannot delay turning the mod on or off.
 - Turning the mod off releases the windows it tracked directly instead of walking every window on the desktop.
+- Dialog boxes opened after the mod is turned on get the sizing border too, on 64-bit Windows 10 and later (window creation is hooked in win32u).
 
 ## 1.0.4
 - Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.

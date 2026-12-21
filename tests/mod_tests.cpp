@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <map>
 #include <string>
@@ -166,9 +167,15 @@ void RegisterTestWindowClass() {
     RegisterClassW(&windowClass);
 }
 
+HWND CreateThroughHook(DWORD exStyle, DWORD style, int width, int height) {
+    return CreateWindowWithFreeResize(exStyle, style, width, height, nullptr, [&](DWORD finalStyle) {
+        return CreateWindowExW(exStyle, kTestWindowClass, L"", finalStyle, 0, 0, width, height, nullptr,
+                               nullptr, GetModuleHandleW(nullptr), nullptr);
+    });
+}
+
 HWND CreateHiddenWindow(DWORD style, DWORD exStyle = 0) {
-    return CreateWindowWithFreeResize(CreateWindowExW, exStyle, kTestWindowClass, L"", style, 0, 0, 400, 300,
-                                      nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    return CreateThroughHook(exStyle, style, 400, 300);
 }
 
 POINT MinimumSeenThroughSubclass(HWND window, POINT programMinimum) {
@@ -337,8 +344,7 @@ void TestHiddenPlaceholders() {
     g_programMinimum = {};
     ResetSettings();
     Expect(!IsHiddenPlaceholder(0, CW_USEDEFAULT, CW_USEDEFAULT, {136, 39}), "default sizes are not placeholders");
-    HWND created = CreateWindowWithFreeResize(CreateWindowExW, 0, kTestWindowClass, L"", 0, 0, 0, 0, 0,
-                                              nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND created = CreateThroughHook(0, 0, 0, 0);
     Expect(!IsTracked(created) && !HasThickFrame(created), "a hidden empty window is skipped at creation");
     AdoptExistingWindow(created, 0);
     Expect(!IsTracked(created), "a hidden empty window is not adopted");
@@ -417,6 +423,95 @@ void TestReleaseFromAnotherThread() {
     CloseHandle(thread.created);
 }
 
+void TestSyscallStubCheck() {
+    const BYTE wow64[] = {0xB8, 0x6F, 0x10, 0x00, 0x00, 0xBA, 0x40, 0x70, 0x88, 0x75, 0xFF, 0xD2, 0xC2, 0x44, 0x00, 0x90};
+    BYTE fewerArguments[sizeof(wow64)];
+    memcpy(fewerArguments, wow64, sizeof(wow64));
+    fewerArguments[13] = 0x40;
+    BYTE hooked[sizeof(wow64)] = {0xE9};
+    Expect(IsWow64StubPoppingSeventeenArguments(wow64), "a WoW64 stub popping 17 arguments is accepted");
+    Expect(!IsWow64StubPoppingSeventeenArguments(fewerArguments), "a stub popping another count is rejected");
+    Expect(!IsWow64StubPoppingSeventeenArguments(hooked), "an already patched stub is rejected");
+    Expect(FindNtUserCreateWindowEx() != nullptr, "this system's NtUserCreateWindowEx is hooked");
+}
+
+void** ImportSlot(HMODULE module, void* function) {
+    auto* base = reinterpret_cast<BYTE*>(module);
+    auto* headers = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& table = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
+    auto** slots = reinterpret_cast<void**>(base + table.VirtualAddress);
+    for (size_t i = 0; i < table.Size / sizeof(void*); i++) {
+        if (slots[i] == function) {
+            return &slots[i];
+        }
+    }
+    return nullptr;
+}
+
+void* SwapImport(void** slot, void* value) {
+    DWORD protection = 0;
+    VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protection);
+    void* previous = *slot;
+    *slot = value;
+    VirtualProtect(slot, sizeof(void*), protection, &protection);
+    return previous;
+}
+
+INT_PTR CALLBACK TestDialogProc(HWND, UINT message, WPARAM, LPARAM lParam) {
+    if (message == WM_GETMINMAXINFO) {
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = g_programMinimum;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+struct alignas(4) DialogTemplate {
+    DLGTEMPLATE header{WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, 0, 0, 200, 100};
+    WORD menu = 0;
+    WORD windowClass = 0;
+    WORD title = 0;
+};
+
+HWND CreateTestDialog(HWND owner) {
+    DialogTemplate dialog;
+    return CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &dialog.header, owner, TestDialogProc, 0);
+}
+
+void TestCreationThroughWin32u() {
+    g_programMinimum = {};
+    ResetSettings();
+    HWND owner = CreateUnhookedWindow(WS_POPUP);
+    NtUserCreateWindowEx_Original = FindNtUserCreateWindowEx();
+    void** slot = ImportSlot(GetModuleHandleW(L"user32.dll"), reinterpret_cast<void*>(NtUserCreateWindowEx_Original));
+    Expect(slot != nullptr, "user32 imports NtUserCreateWindowEx");
+    if (!slot) {
+        DestroyWindow(owner);
+        return;
+    }
+    SwapImport(slot, reinterpret_cast<void*>(NtUserCreateWindowEx_Hook));
+    HWND unownedDialog = CreateTestDialog(nullptr);
+    HWND ownedDialog = CreateTestDialog(owner);
+    HWND wide = CreateWindowExW(0, kTestWindowClass, L"", WS_CAPTION | WS_SYSMENU, 10, 20, 400, 300, nullptr,
+                                nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND ansi = CreateWindowExA(0, "FreeResizeTestWindow", "", WS_CAPTION | WS_SYSMENU, 0, 0, 400, 300, nullptr,
+                                nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND tool = CreateWindowExW(WS_EX_TOOLWINDOW, kTestWindowClass, L"", WS_CAPTION | WS_SYSMENU, 0, 0, 400, 300,
+                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SwapImport(slot, reinterpret_cast<void*>(NtUserCreateWindowEx_Original));
+    RECT rect{};
+    GetWindowRect(wide, &rect);
+    Expect(rect.left == 10 && rect.top == 20 && rect.right == 410 && rect.bottom == 320, "position and size pass through the hook");
+    Expect(IsTracked(unownedDialog) && HasThickFrame(unownedDialog) && HasFreeResizeSubclass(unownedDialog), "an unowned dialog from a template is tracked, framed and subclassed");
+    Expect(!IsTracked(ownedDialog) && !HasThickFrame(ownedDialog), "an owned dialog is left alone");
+    Expect(IsTracked(wide) && HasThickFrame(wide) && IsTracked(ansi) && HasThickFrame(ansi), "CreateWindowExW and CreateWindowExA windows are tracked through win32u");
+    Expect(!IsTracked(tool) && !HasThickFrame(tool), "the extended style reaches the rules");
+    ReleaseTrackedWindows();
+    Expect(IsFullyReleased(unownedDialog) && IsFullyReleased(wide) && IsFullyReleased(ansi), "windows tracked through win32u are released");
+    for (HWND window : {unownedDialog, ownedDialog, wide, ansi, tool, owner}) {
+        DestroyWindow(window);
+    }
+}
+
 void TestWindowRules() {
     g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
     g_unloading = false;
@@ -432,6 +527,7 @@ void TestWindowRules() {
     TestHiddenPlaceholders();
     TestTrackedWindowSet();
     TestReleaseFromAnotherThread();
+    TestCreationThroughWin32u();
     GlobalDeleteAtom(g_trackedProperty);
 }
 
@@ -444,6 +540,7 @@ int main() {
     TestFrameOrigin();
     TestMaximumTolerance();
     TestSettingsChange();
+    TestSyscallStubCheck();
     TestWindowRules();
     printf(g_failures ? "%d test(s) failed\n" : "all tests passed\n", g_failures);
     return g_failures ? 1 : 0;
