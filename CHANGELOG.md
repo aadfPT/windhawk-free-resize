@@ -7,6 +7,7 @@
 - Fix: the maximized size tolerance follows the monitor DPI, so programs that only trim the frame overhang are left alone on scaled screens.
 - Drop the redundant -luser32 compiler option.
 - Changing the size settings no longer reloads the mod in every program.
+- Fix: hidden empty helper windows are no longer tracked, so they cannot delay turning the mod on or off.
 
 ## 1.0.4
 - Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.

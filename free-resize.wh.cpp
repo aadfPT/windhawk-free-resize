@@ -184,6 +184,11 @@ bool IsLargeBorderlessPopup(DWORD style, int width, int height) {
            height >= kMinBorderlessHeight;
 }
 
+bool IsHiddenPlaceholder(DWORD style, int width, int height, POINT emptySize) {
+    return !(style & WS_VISIBLE) && width >= 0 && width <= emptySize.x && height >= 0 &&
+           height <= emptySize.y;
+}
+
 bool IsResizableCandidate(DWORD style, DWORD exStyle, HWND parent, int width, int height) {
     return IsTopLevelAppWindow(style, exStyle, parent) &&
            (HasCaption(style) ||
@@ -375,6 +380,7 @@ HWND CreateWindowWithFreeResize(CreateWindowFn original, DWORD exStyle, Name cla
     CallInProgress call;
     bool candidate = IsResizableCandidate(StyleAfterCreation(style), exStyle, parent, width,
                                           height) &&
+                     !IsHiddenPlaceholder(style, width, height, {0, 0}) &&
                      !g_unloading.load(std::memory_order_relaxed);
     FrameOrigin origin = FrameOriginForStyle(style);
     if (candidate) {
@@ -451,7 +457,12 @@ BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
         return TRUE;
     }
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    if (IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
+    SIZE size = WindowSize(window);
+    UINT dpi = GetDpiForWindow(window);
+    POINT emptySize = {GetSystemMetricsForDpi(SM_CXMINTRACK, dpi),
+                       GetSystemMetricsForDpi(SM_CYMINTRACK, dpi)};
+    if (!IsHiddenPlaceholder(static_cast<DWORD>(style), size.cx, size.cy, emptySize) &&
+        IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         Track(window, FrameOriginForStyle(static_cast<DWORD>(style)));
         AddMissingThickFrame(window);
     }

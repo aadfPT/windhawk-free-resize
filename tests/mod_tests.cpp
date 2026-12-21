@@ -333,6 +333,19 @@ void TestLaterCaptionAndAdoption() {
     DestroyWindow(open);
 }
 
+void TestHiddenPlaceholders() {
+    g_programMinimum = {};
+    ResetSettings();
+    Expect(!IsHiddenPlaceholder(0, CW_USEDEFAULT, CW_USEDEFAULT, {136, 39}), "default sizes are not placeholders");
+    HWND created = CreateWindowWithFreeResize(CreateWindowExW, 0, kTestWindowClass, L"", 0, 0, 0, 0, 0,
+                                              nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    Expect(!IsTracked(created) && !HasThickFrame(created), "a hidden empty window is skipped at creation");
+    AdoptExistingWindow(created, 0);
+    Expect(!IsTracked(created), "a hidden empty window is not adopted");
+    ReleaseTrackedWindows();
+    DestroyWindow(created);
+}
+
 void TestBorderlessCreation() {
     ResetSettings();
     g_settings.includeBorderless = true;
@@ -357,6 +370,7 @@ void TestWindowRules() {
     TestMaximumTrackSizeIsOnlyRaised();
     TestLaterCaptionAndAdoption();
     TestBorderlessCreation();
+    TestHiddenPlaceholders();
     GlobalDeleteAtom(g_trackedProperty);
 }
 
