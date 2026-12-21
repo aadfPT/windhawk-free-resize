@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4
+- Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.
+- Fix: a small maximized size set by a program with a title bar is raised to the normal one.
+- Fix: a window the mod fails to attach to no longer keeps the added border.
+- Fix: "Include borderless windows" leaves overlay-style windows alone.
+- Tests also run as 32-bit and cover later title bars, adopting open windows and borderless windows.
+
 ## 1.0.3
 - Fix: the sizing border the mod added is removed when a program strips only the title bar to go fullscreen, or turns the window into a child window.
 - Fix: turning the mod on no longer writes back an outdated window style if the program changes it at that moment.

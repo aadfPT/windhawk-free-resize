@@ -125,10 +125,16 @@ void TestFileNameFromPath() {
 }
 
 POINT g_programMinimum{};
+POINT g_programMaximum{};
 
 LRESULT CALLBACK MinimumSettingWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_GETMINMAXINFO) {
-        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = g_programMinimum;
+        auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+        info->ptMinTrackSize = g_programMinimum;
+        if (g_programMaximum.x) {
+            info->ptMaxSize = g_programMaximum;
+            info->ptMaxPosition = {100, 100};
+        }
         return 0;
     }
     return DefWindowProcW(window, message, wParam, lParam);
@@ -144,8 +150,8 @@ void RegisterTestWindowClass() {
     RegisterClassW(&windowClass);
 }
 
-HWND CreateHiddenWindow(DWORD style) {
-    return CreateWindowWithFreeResize(CreateWindowExW, 0, kTestWindowClass, L"", style, 0, 0, 400, 300,
+HWND CreateHiddenWindow(DWORD style, DWORD exStyle = 0) {
+    return CreateWindowWithFreeResize(CreateWindowExW, exStyle, kTestWindowClass, L"", style, 0, 0, 400, 300,
                                       nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 }
 
@@ -222,6 +228,89 @@ void TestAddedFrameIsDropped() {
     DestroyWindow(framed);
 }
 
+bool HasThickFrame(HWND window) {
+    return (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) != 0;
+}
+
+void ApplyStyle(HWND window, LONG_PTR style) {
+    SetWindowLongPtrW(window, GWL_STYLE, RequestStyle(window, style));
+}
+
+HWND CreateUnhookedWindow(DWORD style) {
+    return CreateWindowExW(0, kTestWindowClass, L"", style, 0, 0, 400, 300, nullptr, nullptr,
+                           GetModuleHandleW(nullptr), nullptr);
+}
+
+void TestFrameOriginFollowsTheProgram() {
+    g_settings = Settings{};
+    HWND made = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    ApplyStyle(made, WS_OVERLAPPEDWINDOW);
+    HWND fixed = CreateHiddenWindow(WS_OVERLAPPEDWINDOW);
+    ApplyStyle(fixed, WS_CAPTION | WS_SYSMENU);
+    HWND toggled = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    LONG_PTR saved = GetWindowLongPtrW(toggled, GWL_STYLE);
+    ApplyStyle(toggled, saved & ~static_cast<LONG_PTR>(WS_CAPTION));
+    ApplyStyle(toggled, saved);
+    HWND native = CreateHiddenWindow(WS_CAPTION | WS_THICKFRAME);
+    LONG_PTR nativeSaved = GetWindowLongPtrW(native, GWL_STYLE);
+    ApplyStyle(native, nativeSaved & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+    ApplyStyle(native, nativeSaved);
+    ReleaseTrackedWindows();
+    Expect(HasThickFrame(made), "a window the program made resizable stays resizable after release");
+    Expect(!HasThickFrame(fixed), "a window the program made fixed is fixed after release");
+    Expect(!HasThickFrame(toggled), "a fullscreen round trip keeps the frame marked as added");
+    Expect(HasThickFrame(native), "a fullscreen round trip keeps a native frame");
+    for (HWND window : {made, fixed, toggled, native}) {
+        DestroyWindow(window);
+    }
+}
+
+void TestMaximizedSizeIsRestored() {
+    g_settings = Settings{};
+    HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    auto maximized = [window](POINT programMaximum) {
+        g_programMaximum = programMaximum;
+        MINMAXINFO info{};
+        info.ptMaxSize = {1936, 1048};
+        info.ptMaxPosition = {-8, -8};
+        SendMessageW(window, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
+        g_programMaximum = {};
+        return info;
+    };
+    MINMAXINFO limited = maximized({640, 480});
+    Expect(limited.ptMaxSize.x == 1936 && limited.ptMaxSize.y == 1048 && limited.ptMaxPosition.x == -8 && limited.ptMaxPosition.y == -8, "a small maximized size is restored to the default");
+    MINMAXINFO nearly = maximized({1936, 1046});
+    Expect(nearly.ptMaxSize.y == 1046 && nearly.ptMaxPosition.y == 100, "a maximized size just short of the default is kept");
+    ReleaseTrackedWindows();
+    DestroyWindow(window);
+}
+
+void TestLaterCaptionAndAdoption() {
+    g_settings = Settings{};
+    HWND later = CreateHiddenWindow(WS_POPUP);
+    ApplyStyle(later, WS_CAPTION | WS_SYSMENU);
+    Expect(IsTracked(later) && HasThickFrame(later) && HasFreeResizeSubclass(later), "a title bar added later is picked up");
+    HWND open = CreateUnhookedWindow(WS_CAPTION | WS_SYSMENU);
+    AdoptExistingWindow(open, 0);
+    Expect(IsTracked(open) && HasThickFrame(open) && HasFreeResizeSubclass(open), "an already open window is adopted");
+    ReleaseTrackedWindows();
+    Expect(IsFullyReleased(later) && IsFullyReleased(open), "later and adopted windows are released");
+    DestroyWindow(later);
+    DestroyWindow(open);
+}
+
+void TestBorderlessCreation() {
+    g_settings = Settings{};
+    g_settings.includeBorderless = true;
+    HWND popup = CreateHiddenWindow(WS_POPUP);
+    HWND overlay = CreateHiddenWindow(WS_POPUP, WS_EX_LAYERED);
+    Expect(HasThickFrame(popup), "a large borderless popup is framed when enabled");
+    Expect(!IsTracked(overlay) && !HasThickFrame(overlay), "an overlay popup is left alone");
+    ReleaseTrackedWindows();
+    DestroyWindow(popup);
+    DestroyWindow(overlay);
+}
+
 void TestWindowRules() {
     g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
     g_unloading = false;
@@ -229,6 +318,10 @@ void TestWindowRules() {
     TestReleaseReachesEveryTrackedWindow();
     TestMinimumIsOnlyLowered();
     TestAddedFrameIsDropped();
+    TestFrameOriginFollowsTheProgram();
+    TestMaximizedSizeIsRestored();
+    TestLaterCaptionAndAdoption();
+    TestBorderlessCreation();
     GlobalDeleteAtom(g_trackedProperty);
 }
 

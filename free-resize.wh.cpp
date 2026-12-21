@@ -26,7 +26,7 @@
 # Free Window Resize
 
 Lets you drag the edges of windows that normally cannot be resized, and removes the
-minimum and maximum size an application imposes on its own windows.
+minimum and maximum size an application imposes on its own windows, maximized size included.
 It works for every program by default.
 
 ## Leave a program out
@@ -41,6 +41,7 @@ are already excluded.
 - Keeps the sizing border when the program tries to remove it later.
 - Lowers the program's minimum window size to a small, configurable floor (a smaller minimum
   set by the program is kept) and raises its maximum to the system limit.
+- Lets a window with a title bar maximize normally when the program limits its maximized size.
 - Takes the sizing border away again when the mod is turned off.
 - Leaves fullscreen alone: a program that drops its title bar keeps a clean fullscreen window.
 
@@ -49,7 +50,8 @@ are already excluded.
 - **Minimum width / height**: how far a larger minimum size set by the program is lowered (in
   96 dpi pixels, scaled for the monitor). Windows' own smallest size applies if it is larger.
 - **Include borderless windows**: also make large windows without a title bar resizable.
-  They get a thin sizing border, borderless fullscreen windows included.
+  They get a thin sizing border, borderless fullscreen windows included. Overlay-style windows
+  (layered, click-through or never activated) are left alone.
 
 ## Limits
 A window that gains the sizing border keeps its outer size, so its content area gets a few
@@ -60,6 +62,8 @@ While a program has a menu or dialog box open, turning the mod off or changing i
 may only take effect in that program once it is closed.
 Programs that draw their own frame or enforce size inside their own code (not through
 Windows) may still refuse some sizes.
+A program that makes its own window resizable after creation without also adding a maximize button
+cannot be told apart from the mod's border, so turning the mod off makes that window fixed again.
 Programs protected by anti-cheat may object to any injected mod: add them to **Excluded programs**.
 */
 // ==/WindhawkModReadme==
@@ -94,6 +98,8 @@ constexpr wchar_t kExcludedProcessSetting[] = L"excludedProcesses[%d]";
 constexpr int kMinBorderlessWidth = 200;
 constexpr int kMinBorderlessHeight = 150;
 constexpr int kMaxConsecutiveBlankExclusions = 3;
+constexpr LONG kMaxSizeTolerance = 32;
+constexpr DWORD kOverlayExStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
 constexpr DWORD kUnloadPollMilliseconds = 100;
 constexpr UINT kFrameChangedFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                                     SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
@@ -102,6 +108,7 @@ enum class FrameOrigin : UINT_PTR {
     Untracked = 0,
     AddedByMod = 1,
     AlreadyPresent = 2,
+    Unsupported = 3,
 };
 
 struct Settings {
@@ -175,7 +182,8 @@ bool IsLargeBorderlessPopup(DWORD style, int width, int height) {
 
 bool IsResizableCandidate(DWORD style, DWORD exStyle, HWND parent, int width, int height) {
     return IsTopLevelAppWindow(style, exStyle, parent) &&
-           (HasCaption(style) || IsLargeBorderlessPopup(style, width, height));
+           (HasCaption(style) ||
+            (!(exStyle & kOverlayExStyles) && IsLargeBorderlessPopup(style, width, height)));
 }
 
 FrameOrigin FrameOriginForStyle(DWORD style) {
@@ -207,12 +215,29 @@ POINT LiftedMinimumTrackSize(POINT programMinimum, POINT floor) {
     return {std::min(programMinimum.x, floor.x), std::min(programMinimum.y, floor.y)};
 }
 
+void RestoreDefaultMaximum(LONG defaultSize, LONG defaultPosition, LONG& size, LONG& position) {
+    if (size < defaultSize - kMaxSizeTolerance) {
+        size = defaultSize;
+        position = defaultPosition;
+    }
+}
+
 LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
+    MINMAXINFO defaults{};
+    if (lParam) {
+        defaults = *reinterpret_cast<MINMAXINFO*>(lParam);
+    }
     LRESULT result = DefSubclassProc(window, WM_GETMINMAXINFO, wParam, lParam);
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
         info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize,
                                                       MinimumTrackSize(GetDpiForWindow(window)));
         info->ptMaxTrackSize = MaximumTrackSize();
+        if (HasCaption(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)))) {
+            RestoreDefaultMaximum(defaults.ptMaxSize.x, defaults.ptMaxPosition.x, info->ptMaxSize.x,
+                                  info->ptMaxPosition.x);
+            RestoreDefaultMaximum(defaults.ptMaxSize.y, defaults.ptMaxPosition.y, info->ptMaxSize.y,
+                                  info->ptMaxPosition.y);
+        }
     }
     return result;
 }
@@ -233,18 +258,23 @@ LRESULT CALLBACK FreeResizeSubclassProc(HWND window, UINT message, WPARAM wParam
     return DefSubclassProc(window, message, wParam, lParam);
 }
 
+void RemoveThickFrame(HWND window) {
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    SetWindowLongPtrW(window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_THICKFRAME));
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, kFrameChangedFlags);
+}
+
 void Track(HWND window, FrameOrigin origin) {
     if (IsTracked(window)) {
         return;
     }
     MarkTracked(window, origin);
-    WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0);
-}
-
-void RemoveThickFrame(HWND window) {
-    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    SetWindowLongPtrW(window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_THICKFRAME));
-    SetWindowPos(window, nullptr, 0, 0, 0, 0, kFrameChangedFlags);
+    if (!WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0)) {
+        MarkTracked(window, FrameOrigin::Unsupported);
+        if (origin == FrameOrigin::AddedByMod) {
+            RemoveThickFrame(window);
+        }
+    }
 }
 
 void Release(HWND window) {
@@ -294,6 +324,17 @@ bool LeavesResizableState(DWORD currentStyle, DWORD requestedStyle) {
     return dropsCaption || becomesChild;
 }
 
+void UpdateFrameOrigin(HWND window, DWORD currentStyle, DWORD requestedStyle) {
+    if (!HasCaption(currentStyle) || !HasCaption(requestedStyle)) {
+        return;
+    }
+    if (!(requestedStyle & WS_THICKFRAME)) {
+        MarkTracked(window, FrameOrigin::AddedByMod);
+    } else if ((requestedStyle & WS_MAXIMIZEBOX) && !(currentStyle & WS_MAXIMIZEBOX)) {
+        MarkTracked(window, FrameOrigin::AlreadyPresent);
+    }
+}
+
 template <typename StyleValue>
 StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     if (index != GWL_STYLE) {
@@ -301,10 +342,12 @@ StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     }
     auto requestedStyle = static_cast<DWORD>(value);
     TrackWindowGainingCaption(window, requestedStyle);
-    if (!IsTracked(window)) {
+    FrameOrigin origin = FrameOriginOf(window);
+    if (origin == FrameOrigin::Untracked || origin == FrameOrigin::Unsupported) {
         return value;
     }
     auto currentStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
+    UpdateFrameOrigin(window, currentStyle, requestedStyle);
     if (ShouldKeepThickFrame(currentStyle, requestedStyle)) {
         return value | WS_THICKFRAME;
     }
@@ -385,7 +428,7 @@ bool IsOwnedByCurrentProcess(HWND window) {
 
 void AddMissingThickFrame(HWND window) {
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    if ((style & WS_THICKFRAME) ||
+    if ((style & WS_THICKFRAME) || FrameOriginOf(window) == FrameOrigin::Unsupported ||
         !IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         return;
     }
