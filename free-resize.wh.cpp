@@ -18,7 +18,7 @@
 // @exclude         StartMenuExperienceHost.exe
 // @exclude         SearchHost.exe
 // @exclude         windhawk.exe
-// @compilerOptions -lcomctl32 -luser32
+// @compilerOptions -lcomctl32
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
