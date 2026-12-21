@@ -36,7 +36,8 @@ are already excluded.
 
 ## What it does
 - Adds the sizing border to top-level windows that have a title bar and no owner window
-  (tool windows excluded), also when the program gives a window its title bar after creating it.
+  (tool windows excluded), also when a window gets its title bar after creation, if the thread that
+  owns the window is the one adding it.
 - Keeps the sizing border when the program tries to remove it later.
 - Lowers the program's minimum window size to a small, configurable floor (a smaller minimum
   set by the program is kept) and raises its maximum to the system limit.
@@ -287,6 +288,12 @@ bool ShouldKeepThickFrame(DWORD currentStyle, DWORD requestedStyle) {
            (g_settings.includeBorderless && !HasCaption(currentStyle));
 }
 
+bool LeavesResizableState(DWORD currentStyle, DWORD requestedStyle) {
+    bool dropsCaption = HasCaption(currentStyle) && !HasCaption(requestedStyle);
+    bool becomesChild = (requestedStyle & WS_CHILD) && !(currentStyle & WS_CHILD);
+    return dropsCaption || becomesChild;
+}
+
 template <typename StyleValue>
 StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     if (index != GWL_STYLE) {
@@ -298,7 +305,14 @@ StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
         return value;
     }
     auto currentStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
-    return ShouldKeepThickFrame(currentStyle, requestedStyle) ? value | WS_THICKFRAME : value;
+    if (ShouldKeepThickFrame(currentStyle, requestedStyle)) {
+        return value | WS_THICKFRAME;
+    }
+    if (FrameOriginOf(window) == FrameOrigin::AddedByMod &&
+        LeavesResizableState(currentStyle, requestedStyle)) {
+        return value & ~static_cast<StyleValue>(WS_THICKFRAME);
+    }
+    return value;
 }
 
 template <typename CreateWindowFn, typename Name>
@@ -369,8 +383,10 @@ bool IsOwnedByCurrentProcess(HWND window) {
     return processId == GetCurrentProcessId();
 }
 
-void AddMissingThickFrame(HWND window, LONG_PTR style) {
-    if (style & WS_THICKFRAME) {
+void AddMissingThickFrame(HWND window) {
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    if ((style & WS_THICKFRAME) ||
+        !IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         return;
     }
     SetWindowLongPtrW(window, GWL_STYLE, style | WS_THICKFRAME);
@@ -384,7 +400,7 @@ BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     if (IsExistingResizableCandidate(window, static_cast<DWORD>(style))) {
         Track(window, FrameOriginForStyle(static_cast<DWORD>(style)));
-        AddMissingThickFrame(window, style);
+        AddMissingThickFrame(window);
     }
     return TRUE;
 }

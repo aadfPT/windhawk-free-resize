@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+- Fix: the sizing border the mod added is removed when a program strips only the title bar to go fullscreen, or turns the window into a child window.
+- Fix: turning the mod on no longer writes back an outdated window style if the program changes it at that moment.
+- Fix: readme notes that a title bar added later is only picked up when the window's own thread adds it.
+
 ## 1.0.2
 - Fix: a program could crash after the mod was turned off if it had moved one of its resizable windows inside another window or made it message-only; unloading now finds those windows too.
 - Fix: the minimum size floor no longer raises the minimum of windows that allow smaller sizes; it only lowers larger minimums.

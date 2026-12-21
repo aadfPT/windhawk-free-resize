@@ -199,12 +199,36 @@ void TestMinimumIsOnlyLowered() {
     DestroyWindow(window);
 }
 
+LONG_PTR RequestStyle(HWND window, LONG_PTR style) {
+    return StyleWithFreeResize(window, GWL_STYLE, style);
+}
+
+void TestAddedFrameIsDropped() {
+    g_settings = Settings{};
+    HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    Expect(!(RequestStyle(window, style & ~static_cast<LONG_PTR>(WS_CAPTION)) & WS_THICKFRAME), "added frame goes when only the title bar is stripped");
+    Expect(!(RequestStyle(window, style | WS_CHILD) & WS_THICKFRAME), "added frame goes when the window becomes a child");
+    SetWindowLongPtrW(window, GWL_STYLE, WS_POPUP);
+    AddMissingThickFrame(window);
+    Expect(!(GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME), "adoption does not frame a window that just lost its title bar");
+    ReleaseTrackedWindows();
+    DestroyWindow(window);
+
+    HWND framed = CreateHiddenWindow(WS_OVERLAPPEDWINDOW);
+    LONG_PTR own = GetWindowLongPtrW(framed, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_CAPTION);
+    Expect(RequestStyle(framed, own) & WS_THICKFRAME, "a program's own frame is left alone");
+    ReleaseTrackedWindows();
+    DestroyWindow(framed);
+}
+
 void TestWindowRules() {
     g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
     g_unloading = false;
     RegisterTestWindowClass();
     TestReleaseReachesEveryTrackedWindow();
     TestMinimumIsOnlyLowered();
+    TestAddedFrameIsDropped();
     GlobalDeleteAtom(g_trackedProperty);
 }
 
