@@ -98,6 +98,7 @@ https://github.com/ramensoftware/windhawk/wiki/Troubleshooting#windhawk-isnt-com
 
 #include <algorithm>
 #include <atomic>
+#include <unordered_set>
 
 constexpr wchar_t kTrackedPropertyName[] = L"FreeResize.Tracked";
 constexpr int kMinBorderlessWidth = 200;
@@ -126,6 +127,8 @@ Settings g_settings;
 ATOM g_trackedProperty = 0;
 std::atomic<bool> g_unloading{false};
 std::atomic<int> g_callsInProgress{0};
+SRWLOCK g_trackedWindowsLock = SRWLOCK_INIT;
+std::unordered_set<HWND> g_trackedWindows;
 
 struct CallInProgress {
     CallInProgress() { g_callsInProgress++; }
@@ -165,6 +168,32 @@ void MarkTracked(HWND window, FrameOrigin origin) {
 
 void UnmarkTracked(HWND window) {
     RemovePropW(window, TrackedPropertyKey());
+}
+
+bool RememberTrackedWindow(HWND window) {
+    bool remembered = true;
+    AcquireSRWLockExclusive(&g_trackedWindowsLock);
+    try {
+        g_trackedWindows.insert(window);
+    } catch (...) {
+        remembered = false;
+    }
+    ReleaseSRWLockExclusive(&g_trackedWindowsLock);
+    return remembered;
+}
+
+void ForgetTrackedWindow(HWND window) {
+    AcquireSRWLockExclusive(&g_trackedWindowsLock);
+    g_trackedWindows.erase(window);
+    ReleaseSRWLockExclusive(&g_trackedWindowsLock);
+}
+
+std::unordered_set<HWND> TakeTrackedWindows() {
+    std::unordered_set<HWND> windows;
+    AcquireSRWLockExclusive(&g_trackedWindowsLock);
+    windows.swap(g_trackedWindows);
+    ReleaseSRWLockExclusive(&g_trackedWindowsLock);
+    return windows;
 }
 
 bool HasCaption(DWORD style) {
@@ -268,6 +297,7 @@ LRESULT CALLBACK FreeResizeSubclassProc(HWND window, UINT message, WPARAM wParam
             break;
         case WM_NCDESTROY:
             UnmarkTracked(window);
+            ForgetTrackedWindow(window);
             break;
     }
     return DefSubclassProc(window, message, wParam, lParam);
@@ -284,11 +314,17 @@ void Track(HWND window, FrameOrigin origin) {
         return;
     }
     MarkTracked(window, origin);
-    if (!WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0)) {
-        MarkTracked(window, FrameOrigin::Unsupported);
-        if (origin == FrameOrigin::AddedByMod) {
-            RemoveThickFrame(window);
-        }
+    bool remembered = RememberTrackedWindow(window);
+    if (remembered &&
+        WindhawkUtils::SetWindowSubclassFromAnyThread(window, FreeResizeSubclassProc, 0)) {
+        return;
+    }
+    MarkTracked(window, FrameOrigin::Unsupported);
+    if (origin == FrameOrigin::AddedByMod) {
+        RemoveThickFrame(window);
+    }
+    if (!remembered) {
+        UnmarkTracked(window);
     }
 }
 
@@ -469,22 +505,11 @@ BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
     return TRUE;
 }
 
-BOOL CALLBACK ReleaseTrackedWindow(HWND window, LPARAM) {
-    if (IsOwnedByCurrentProcess(window) && IsTracked(window)) {
-        Release(window);
-    }
-    return TRUE;
-}
-
-HWND MessageOnlyRoot() {
-    HWND messageWindow = FindWindowExW(HWND_MESSAGE, nullptr, nullptr, nullptr);
-    return messageWindow ? GetAncestor(messageWindow, GA_PARENT) : nullptr;
-}
-
 void ReleaseTrackedWindows() {
-    EnumChildWindows(GetDesktopWindow(), ReleaseTrackedWindow, 0);
-    if (HWND messageRoot = MessageOnlyRoot()) {
-        EnumChildWindows(messageRoot, ReleaseTrackedWindow, 0);
+    for (HWND window : TakeTrackedWindows()) {
+        if (IsOwnedByCurrentProcess(window) && IsTracked(window)) {
+            Release(window);
+        }
     }
 }
 

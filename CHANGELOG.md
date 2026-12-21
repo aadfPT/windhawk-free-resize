@@ -8,6 +8,7 @@
 - Drop the redundant -luser32 compiler option.
 - Changing the size settings no longer reloads the mod in every program.
 - Fix: hidden empty helper windows are no longer tracked, so they cannot delay turning the mod on or off.
+- Turning the mod off releases the windows it tracked directly instead of walking every window on the desktop.
 
 ## 1.0.4
 - Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.

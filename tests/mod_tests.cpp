@@ -358,6 +358,65 @@ void TestBorderlessCreation() {
     DestroyWindow(overlay);
 }
 
+size_t TrackedWindowCount() {
+    AcquireSRWLockShared(&g_trackedWindowsLock);
+    size_t count = g_trackedWindows.size();
+    ReleaseSRWLockShared(&g_trackedWindowsLock);
+    return count;
+}
+
+void TestTrackedWindowSet() {
+    ResetSettings();
+    size_t before = TrackedWindowCount();
+    HWND destroyed = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    Expect(TrackedWindowCount() == before + 1, "a tracked window joins the set");
+    DestroyWindow(destroyed);
+    Expect(TrackedWindowCount() == before, "a destroyed window leaves the set");
+    HWND released = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    ReleaseTrackedWindows();
+    Expect(TrackedWindowCount() == 0 && IsFullyReleased(released), "release empties the set");
+    ReleaseTrackedWindows();
+    Expect(IsFullyReleased(released), "a second release does nothing");
+    DestroyWindow(released);
+}
+
+struct WindowThread {
+    HANDLE created = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HWND windows[2]{};
+};
+
+DWORD WINAPI CreateWindowsAndPump(LPVOID parameter) {
+    auto* thread = static_cast<WindowThread*>(parameter);
+    for (HWND& window : thread->windows) {
+        window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    }
+    MSG message;
+    PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+    SetEvent(thread->created);
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        DispatchMessageW(&message);
+    }
+    for (HWND window : thread->windows) {
+        DestroyWindow(window);
+    }
+    return 0;
+}
+
+void TestReleaseFromAnotherThread() {
+    ResetSettings();
+    WindowThread thread;
+    DWORD threadId = 0;
+    HANDLE handle = CreateThread(nullptr, 0, CreateWindowsAndPump, &thread, 0, &threadId);
+    WaitForSingleObject(thread.created, INFINITE);
+    Expect(IsTracked(thread.windows[0]) && IsTracked(thread.windows[1]), "windows of another thread are tracked");
+    ReleaseTrackedWindows();
+    Expect(IsFullyReleased(thread.windows[0]) && IsFullyReleased(thread.windows[1]), "windows of another thread are released");
+    PostThreadMessageW(threadId, WM_QUIT, 0, 0);
+    WaitForSingleObject(handle, INFINITE);
+    CloseHandle(handle);
+    CloseHandle(thread.created);
+}
+
 void TestWindowRules() {
     g_trackedProperty = GlobalAddAtomW(kTrackedPropertyName);
     g_unloading = false;
@@ -371,6 +430,8 @@ void TestWindowRules() {
     TestLaterCaptionAndAdoption();
     TestBorderlessCreation();
     TestHiddenPlaceholders();
+    TestTrackedWindowSet();
+    TestReleaseFromAnotherThread();
     GlobalDeleteAtom(g_trackedProperty);
 }
 
