@@ -68,10 +68,14 @@ On Windows 7, 8 and 32-bit Windows, dialog boxes built from a dialog template on
 sizing border if they were already open when the mod was turned on.
 While a program has a menu or dialog box open, turning the mod off or changing **Include borderless windows**
 may only take effect in that program once it is closed.
+A program that is not responding can also delay turning the mod on or off in it.
+Window tools such as AutoHotkey cannot remove the border from a window the mod manages: leave that
+program out instead.
 Programs that draw their own frame or enforce size inside their own code (not through
 Windows) may still refuse some sizes.
-A program that makes its own window resizable after creation without also adding a maximize button
-cannot be told apart from the mod's border, so turning the mod off makes that window fixed again.
+The mod cannot tell its border from one a program adds later: it assumes the program wants it when
+a maximize button is added at the same time. So turning the mod off can leave the border on a fixed
+window that only gained a maximize button, or remove it from one made resizable without one.
 Programs protected by anti-cheat may object to any injected code. Excluding them from this mod is
 not enough: add them to Windhawk's **Process exclusion list** (Settings > Advanced settings > More
 advanced settings), see
@@ -108,6 +112,7 @@ constexpr int kMinBorderlessHeight = 150;
 constexpr LONG kMaxSizeTolerance = 32;
 constexpr DWORD kOverlayExStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
 constexpr DWORD kUnloadPollMilliseconds = 100;
+constexpr DWORD kPollsBeforeLoggingWait = 50;
 constexpr UINT kFrameChangedFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                                     SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
 
@@ -139,7 +144,10 @@ struct CallInProgress {
 };
 
 void WaitForCallsInProgress() {
-    while (g_callsInProgress > 0) {
+    for (DWORD polls = 0; g_callsInProgress > 0; polls++) {
+        if (polls == kPollsBeforeLoggingWait) {
+            Wh_Log(L"Waiting for a menu, dialog or unresponsive window to finish");
+        }
         Sleep(kUnloadPollMilliseconds);
     }
 }
@@ -536,7 +544,7 @@ void AddMissingThickFrame(HWND window) {
 }
 
 BOOL CALLBACK AdoptExistingWindow(HWND window, LPARAM) {
-    if (!IsOwnedByCurrentProcess(window) || IsTracked(window)) {
+    if (!IsOwnedByCurrentProcess(window) || IsTracked(window) || IsHungAppWindow(window)) {
         return TRUE;
     }
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
