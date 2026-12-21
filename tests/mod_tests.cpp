@@ -80,16 +80,18 @@ void TestStyleAfterCreation() {
 
 void TestKeepThickFrame() {
     ResetSettings();
+    SIZE large{800, 600};
     DWORD fixedWindow = WS_CAPTION | WS_SYSMENU;
     DWORD fullscreen = WS_POPUP | WS_VISIBLE;
-    Expect(ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fixedWindow), "frame is kept when a captioned window stays captioned");
-    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fullscreen), "frame is dropped when entering fullscreen");
-    Expect(!ShouldKeepThickFrame(fullscreen, fullscreen | WS_CLIPCHILDREN), "frame is not added while fullscreen");
-    Expect(ShouldKeepThickFrame(fullscreen, fixedWindow), "frame returns when leaving fullscreen");
-    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, WS_CHILD | WS_CAPTION), "frame is not forced on a window becoming a child");
+    Expect(ShouldKeepThickFrame(fixedWindow, 0, large), "frame is kept on a captioned window");
+    Expect(!ShouldKeepThickFrame(fullscreen, 0, large), "frame is dropped in fullscreen");
+    Expect(!ShouldKeepThickFrame(WS_CHILD | WS_CAPTION, 0, large), "frame is not forced on a child");
     g_settings.includeBorderless = true;
-    Expect(ShouldKeepThickFrame(WS_POPUP | WS_THICKFRAME, WS_POPUP), "borderless window keeps its frame when enabled");
-    Expect(!ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fullscreen), "entering fullscreen still drops the frame when borderless is enabled");
+    Expect(ShouldKeepThickFrame(fullscreen, 0, large), "a large borderless popup keeps its frame when enabled");
+    Expect(!ShouldKeepThickFrame(fullscreen, 0, {100, 80}), "a small popup gets no frame");
+    Expect(!ShouldKeepThickFrame(fullscreen, WS_EX_LAYERED, large), "an overlay gets no frame");
+    Expect(!ShouldKeepThickFrame(WS_VISIBLE, 0, large), "a window that only drops its title bar is not a popup");
+    ResetSettings();
 }
 
 void TestCallsInProgress() {

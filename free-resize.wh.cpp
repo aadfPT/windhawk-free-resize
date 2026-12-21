@@ -388,12 +388,13 @@ void TrackWindowGainingCaption(HWND window, DWORD requestedStyle) {
     }
 }
 
-bool ShouldKeepThickFrame(DWORD currentStyle, DWORD requestedStyle) {
+bool ShouldKeepThickFrame(DWORD requestedStyle, DWORD exStyle, SIZE size) {
     if (requestedStyle & WS_CHILD) {
         return false;
     }
     return HasCaption(requestedStyle) ||
-           (g_settings.includeBorderless && !HasCaption(currentStyle));
+           (!(exStyle & kOverlayExStyles) &&
+            IsLargeBorderlessPopup(requestedStyle, size.cx, size.cy));
 }
 
 bool LeavesResizableState(DWORD currentStyle, DWORD requestedStyle) {
@@ -426,7 +427,8 @@ StyleValue StyleWithFreeResize(HWND window, int index, StyleValue value) {
     }
     auto currentStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
     UpdateFrameOrigin(window, currentStyle, requestedStyle);
-    if (ShouldKeepThickFrame(currentStyle, requestedStyle)) {
+    auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
+    if (ShouldKeepThickFrame(requestedStyle, exStyle, WindowSize(window))) {
         return value | WS_THICKFRAME;
     }
     if (FrameOriginOf(window) == FrameOrigin::AddedByMod &&
