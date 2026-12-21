@@ -140,8 +140,13 @@ void TestFrameOrigin() {
 POINT g_programMinimum{};
 POINT g_programMaximum{};
 POINT g_programMaxTrack{};
+bool g_rewriteStyleWhileCreating = false;
 
 LRESULT CALLBACK MinimumSettingWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_CREATE && g_rewriteStyleWhileCreating) {
+        LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+        SetWindowLongPtrW(window, GWL_STYLE, StyleWithFreeResize(window, GWL_STYLE, style));
+    }
     if (message == WM_GETMINMAXINFO) {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
         info->ptMinTrackSize = g_programMinimum;
@@ -323,6 +328,18 @@ void TestMaximumTrackSizeIsOnlyRaised() {
     POINT small = maximumSeen({300, 300});
     Expect(small.x == MaximumTrackSize().x && small.y == MaximumTrackSize().y, "a small program maximum is raised");
     ReleaseTrackedWindows();
+    DestroyWindow(window);
+}
+
+void TestStyleRewrittenWhileCreating() {
+    ResetSettings();
+    g_programMinimum = {};
+    g_rewriteStyleWhileCreating = true;
+    HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
+    g_rewriteStyleWhileCreating = false;
+    Expect(FrameOriginOf(window) == FrameOrigin::AddedByMod, "a style rewrite during creation keeps the frame marked as added");
+    ReleaseTrackedWindows();
+    Expect(!HasThickFrame(window), "the added frame goes after a style rewrite during creation");
     DestroyWindow(window);
 }
 
@@ -522,6 +539,7 @@ void TestWindowRules() {
     TestFrameOriginFollowsTheProgram();
     TestMaximizedSizeIsRestored();
     TestMaximumTrackSizeIsOnlyRaised();
+    TestStyleRewrittenWhileCreating();
     TestLaterCaptionAndAdoption();
     TestBorderlessCreation();
     TestHiddenPlaceholders();

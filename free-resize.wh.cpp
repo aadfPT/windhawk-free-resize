@@ -383,7 +383,9 @@ bool IsExistingResizableCandidate(HWND window, DWORD style) {
 }
 
 void TrackWindowGainingCaption(HWND window, DWORD requestedStyle) {
-    if (HasCaption(requestedStyle) && !g_unloading.load(std::memory_order_relaxed) &&
+    if (HasCaption(requestedStyle) &&
+        !HasCaption(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE))) &&
+        !g_unloading.load(std::memory_order_relaxed) &&
         BelongsToCurrentThread(window) && !IsTracked(window) &&
         IsExistingResizableCandidate(window, requestedStyle)) {
         Track(window, FrameOriginForStyle(requestedStyle));

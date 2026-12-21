@@ -2,6 +2,7 @@
 
 ## 1.1.1
 - Fix: the mod loads on Windows 7 and 8 again; the Windows 10 DPI functions are looked up when available.
+- Fix: programs that rewrite their window style while creating the window no longer keep the added border after the mod is turned off.
 
 ## 1.1.0
 - The "Excluded programs" setting is gone: use the exclusion list in the mod's Advanced tab. The readme now sends anti-cheat protected programs to Windhawk's Process exclusion list.
