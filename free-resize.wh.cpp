@@ -223,8 +223,9 @@ POINT LiftedMinimumTrackSize(POINT programMinimum, POINT floor) {
     return {std::min(programMinimum.x, floor.x), std::min(programMinimum.y, floor.y)};
 }
 
-void RestoreDefaultMaximum(LONG defaultSize, LONG defaultPosition, LONG& size, LONG& position) {
-    if (size < defaultSize - kMaxSizeTolerance) {
+void RestoreDefaultMaximum(LONG defaultSize, LONG defaultPosition, LONG tolerance, LONG& size,
+                           LONG& position) {
+    if (size < defaultSize - tolerance) {
         size = defaultSize;
         position = defaultPosition;
     }
@@ -237,14 +238,15 @@ LRESULT HandleGetMinMaxInfo(HWND window, WPARAM wParam, LPARAM lParam) {
     }
     LRESULT result = DefSubclassProc(window, WM_GETMINMAXINFO, wParam, lParam);
     if (auto* info = reinterpret_cast<MINMAXINFO*>(lParam)) {
-        info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize,
-                                                      MinimumTrackSize(GetDpiForWindow(window)));
+        UINT dpi = GetDpiForWindow(window);
+        info->ptMinTrackSize = LiftedMinimumTrackSize(info->ptMinTrackSize, MinimumTrackSize(dpi));
         info->ptMaxTrackSize = RaisedMaximumTrackSize(info->ptMaxTrackSize, MaximumTrackSize());
         if (HasCaption(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)))) {
-            RestoreDefaultMaximum(defaults.ptMaxSize.x, defaults.ptMaxPosition.x, info->ptMaxSize.x,
-                                  info->ptMaxPosition.x);
-            RestoreDefaultMaximum(defaults.ptMaxSize.y, defaults.ptMaxPosition.y, info->ptMaxSize.y,
-                                  info->ptMaxPosition.y);
+            LONG tolerance = ScaleToDpi(kMaxSizeTolerance, dpi);
+            RestoreDefaultMaximum(defaults.ptMaxSize.x, defaults.ptMaxPosition.x, tolerance,
+                                  info->ptMaxSize.x, info->ptMaxPosition.x);
+            RestoreDefaultMaximum(defaults.ptMaxSize.y, defaults.ptMaxPosition.y, tolerance,
+                                  info->ptMaxSize.y, info->ptMaxPosition.y);
         }
     }
     return result;

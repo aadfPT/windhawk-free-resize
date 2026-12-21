@@ -97,6 +97,15 @@ void TestMinimumTrackSize() {
     Expect(oversized.x <= maximum.x && oversized.y <= maximum.y, "minimum never exceeds the maximum");
 }
 
+void TestMaximumTolerance() {
+    LONG size = 1040, position = 100;
+    RestoreDefaultMaximum(1080, -8, 80, size, position);
+    Expect(size == 1040 && position == 100, "a trim within the tolerance is kept");
+    size = 980;
+    RestoreDefaultMaximum(1080, -8, 80, size, position);
+    Expect(size == 1080 && position == -8, "a trim beyond the tolerance is restored");
+}
+
 void TestFrameOrigin() {
     Expect(FrameOriginForStyle(WS_CAPTION) == FrameOrigin::AddedByMod, "missing frame is recorded as added");
     Expect(FrameOriginForStyle(WS_OVERLAPPEDWINDOW) == FrameOrigin::AlreadyPresent, "existing frame is recorded as present");
@@ -333,6 +342,7 @@ int main() {
     TestCallsInProgress();
     TestMinimumTrackSize();
     TestFrameOrigin();
+    TestMaximumTolerance();
     TestWindowRules();
     printf(g_failures ? "%d test(s) failed\n" : "all tests passed\n", g_failures);
     return g_failures ? 1 : 0;
