@@ -5,11 +5,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 #include <string>
 #include <vector>
 
+std::map<std::wstring, int> g_intSettings;
+
 extern "C" {
-int InternalWh_GetIntSetting(void*, PCWSTR, va_list) { return 0; }
+int InternalWh_GetIntSetting(void*, PCWSTR name, va_list) { return g_intSettings[name]; }
 PCWSTR InternalWh_GetStringSetting(void*, PCWSTR, va_list) { return static_cast<PCWSTR>(calloc(1, sizeof(wchar_t))); }
 void InternalWh_FreeStringSetting(void*, PCWSTR string) { free(const_cast<PWSTR>(string)); }
 BOOL InternalWh_IsLogEnabled(void*) { return FALSE; }
@@ -29,8 +32,30 @@ void Expect(bool condition, const char* description) {
     }
 }
 
+void ResetSettings() {
+    g_settings.liftSizeLimits = true;
+    g_settings.includeBorderless = false;
+    g_settings.minimumWidth = 240;
+    g_settings.minimumHeight = 160;
+}
+
+bool ReloadRequested(std::map<std::wstring, int> settings) {
+    g_intSettings = settings;
+    BOOL reload = FALSE;
+    Wh_ModSettingsChanged(&reload);
+    return reload;
+}
+
+void TestSettingsChange() {
+    ResetSettings();
+    Expect(!ReloadRequested({{L"minimumWidth", 300}}), "size settings apply without a reload");
+    Expect(g_settings.minimumWidth == 300, "size settings are read live");
+    Expect(ReloadRequested({{L"includeBorderless", 1}}), "the borderless setting reloads the mod");
+    ResetSettings();
+}
+
 void TestCandidateRules() {
-    g_settings = Settings{};
+    ResetSettings();
     Expect(IsResizableCandidate(WS_OVERLAPPEDWINDOW, 0, nullptr, 800, 600), "captioned top-level window is a candidate");
     Expect(!IsResizableCandidate(WS_CAPTION | WS_CHILD, 0, nullptr, 800, 600), "child window is not a candidate");
     Expect(!IsResizableCandidate(WS_OVERLAPPEDWINDOW, 0, reinterpret_cast<HWND>(1), 800, 600), "owned window is not a candidate");
@@ -44,7 +69,7 @@ void TestCandidateRules() {
 }
 
 void TestStyleAfterCreation() {
-    g_settings = Settings{};
+    ResetSettings();
     Expect(HasCaption(StyleAfterCreation(WS_SYSMENU)), "overlapped window gets a caption from the system");
     Expect(IsResizableCandidate(StyleAfterCreation(WS_SYSMENU | WS_MINIMIZEBOX), 0, nullptr, 800, 600), "overlapped window without explicit caption is a candidate");
     Expect(StyleAfterCreation(WS_POPUP) == WS_POPUP, "popup keeps its style");
@@ -53,7 +78,7 @@ void TestStyleAfterCreation() {
 }
 
 void TestKeepThickFrame() {
-    g_settings = Settings{};
+    ResetSettings();
     DWORD fixedWindow = WS_CAPTION | WS_SYSMENU;
     DWORD fullscreen = WS_POPUP | WS_VISIBLE;
     Expect(ShouldKeepThickFrame(WS_OVERLAPPEDWINDOW, fixedWindow), "frame is kept when a captioned window stays captioned");
@@ -77,7 +102,7 @@ void TestCallsInProgress() {
 }
 
 void TestMinimumTrackSize() {
-    g_settings = Settings{};
+    ResetSettings();
     POINT atDefaultDpi = MinimumTrackSize(96);
     Expect(atDefaultDpi.x >= 240 && atDefaultDpi.y >= 160, "minimum honours the configured floor at 96 dpi");
     POINT atDoubleDpi = MinimumTrackSize(192);
@@ -164,7 +189,7 @@ bool IsFullyReleased(HWND window) {
 }
 
 void TestReleaseReachesEveryTrackedWindow() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND host = CreateHiddenWindow(WS_POPUP);
     HWND topLevel = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     HWND reparented = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
@@ -185,7 +210,7 @@ void TestReleaseReachesEveryTrackedWindow() {
 }
 
 void TestMinimumIsOnlyLowered() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     POINT floor = MinimumTrackSize(GetDpiForWindow(window));
     POINT lowered = MinimumSeenThroughSubclass(window, {1000, 800});
@@ -201,7 +226,7 @@ LONG_PTR RequestStyle(HWND window, LONG_PTR style) {
 }
 
 void TestAddedFrameIsDropped() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     Expect(!(RequestStyle(window, style & ~static_cast<LONG_PTR>(WS_CAPTION)) & WS_THICKFRAME), "added frame goes when only the title bar is stripped");
@@ -233,7 +258,7 @@ HWND CreateUnhookedWindow(DWORD style) {
 }
 
 void TestFrameOriginFollowsTheProgram() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND made = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     ApplyStyle(made, WS_OVERLAPPEDWINDOW);
     HWND fixed = CreateHiddenWindow(WS_OVERLAPPEDWINDOW);
@@ -257,7 +282,7 @@ void TestFrameOriginFollowsTheProgram() {
 }
 
 void TestMaximizedSizeIsRestored() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     auto maximized = [window](POINT programMaximum) {
         g_programMaximum = programMaximum;
@@ -277,7 +302,7 @@ void TestMaximizedSizeIsRestored() {
 }
 
 void TestMaximumTrackSizeIsOnlyRaised() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND window = CreateHiddenWindow(WS_CAPTION | WS_SYSMENU);
     auto maximumSeen = [window](POINT program) {
         g_programMaxTrack = program;
@@ -295,7 +320,7 @@ void TestMaximumTrackSizeIsOnlyRaised() {
 }
 
 void TestLaterCaptionAndAdoption() {
-    g_settings = Settings{};
+    ResetSettings();
     HWND later = CreateHiddenWindow(WS_POPUP);
     ApplyStyle(later, WS_CAPTION | WS_SYSMENU);
     Expect(IsTracked(later) && HasThickFrame(later) && HasFreeResizeSubclass(later), "a title bar added later is picked up");
@@ -309,7 +334,7 @@ void TestLaterCaptionAndAdoption() {
 }
 
 void TestBorderlessCreation() {
-    g_settings = Settings{};
+    ResetSettings();
     g_settings.includeBorderless = true;
     HWND popup = CreateHiddenWindow(WS_POPUP);
     HWND overlay = CreateHiddenWindow(WS_POPUP, WS_EX_LAYERED);
@@ -343,6 +368,7 @@ int main() {
     TestMinimumTrackSize();
     TestFrameOrigin();
     TestMaximumTolerance();
+    TestSettingsChange();
     TestWindowRules();
     printf(g_failures ? "%d test(s) failed\n" : "all tests passed\n", g_failures);
     return g_failures ? 1 : 0;

@@ -64,7 +64,7 @@ A window that gains the sizing border keeps its outer size, so its content area 
 pixels smaller.
 Dialog boxes built from a dialog template only get the sizing border if they were already open
 when the mod was turned on.
-While a program has a menu or dialog box open, turning the mod off or changing its settings
+While a program has a menu or dialog box open, turning the mod off or changing **Include borderless windows**
 may only take effect in that program once it is closed.
 Programs that draw their own frame or enforce size inside their own code (not through
 Windows) may still refuse some sizes.
@@ -116,10 +116,10 @@ enum class FrameOrigin : UINT_PTR {
 };
 
 struct Settings {
-    bool liftSizeLimits = true;
-    bool includeBorderless = false;
-    int minimumWidth = 240;
-    int minimumHeight = 160;
+    std::atomic<bool> liftSizeLimits{true};
+    std::atomic<bool> includeBorderless{false};
+    std::atomic<int> minimumWidth{240};
+    std::atomic<int> minimumHeight{160};
 };
 
 Settings g_settings;
@@ -529,6 +529,8 @@ void Wh_ModUninit() {
 }
 
 BOOL Wh_ModSettingsChanged(BOOL* bReload) {
-    *bReload = TRUE;
+    bool includedBorderless = g_settings.includeBorderless;
+    LoadSettings();
+    *bReload = g_settings.includeBorderless != includedBorderless;
     return TRUE;
 }

@@ -6,6 +6,7 @@
 - Fix: a program that allows windows larger than the screen keeps that maximum.
 - Fix: the maximized size tolerance follows the monitor DPI, so programs that only trim the frame overhang are left alone on scaled screens.
 - Drop the redundant -luser32 compiler option.
+- Changing the size settings no longer reloads the mod in every program.
 
 ## 1.0.4
 - Fix: a window the program later made resizable or fixed itself now keeps that choice when the mod is turned off.
